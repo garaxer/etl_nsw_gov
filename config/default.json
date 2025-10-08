@@ -1,0 +1,24 @@
+{
+  "source": {
+    "url": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
+    "batchSize": 1000,
+    "maxRetries": 3,
+    "retryDelay": 1000
+  },
+  "transform": {
+    "targetCRS": "EPSG:7844",
+    "sourceCRS": "EPSG:4326"
+  },
+  "database": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "geospatial_etl",
+    "username": "postgres",
+    "password": "password",
+    "ssl": false,
+    "pool": {
+      "min": 2,
+      "max": 10
+    }
+  }
+}
