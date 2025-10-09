@@ -1,4 +1,13 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#   "psycopg2>=2.9.10",
+#   "pyproj>=3.7.2",
+#   "requests>=2.32.5",
+#   "shapely>=2.1.2",
+# ]
+# ///
 """
 NSW Features of Interest ETL Pipeline
 
@@ -11,10 +20,12 @@ Features:
 - Coordinate system transformation
 - Data validation and logging
 
-Author: ETL Team
-Date: October 2025
+Author: Gary Bagnall
+
+Usage: uv run main.py
 """
 
+import json
 import logging
 import sys
 from datetime import datetime
@@ -83,19 +94,31 @@ class NSWGeospatialETL:
 
     def create_database_schema(self) -> None:
         """Create the complete database schema matching the source exactly."""
-        # Extract SRID from TARGET_CRS (e.g., "EPSG:7844" -> 7844)
-        target_srid = int(self.config["TARGET_CRS"].split(":")[1])
+        schema_sql = self.create_database_schema_sql()
 
-        schema_sql = f"""
+        try:
+            with psycopg2.connect(**self.db_config) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(schema_sql)
+                    logger.info(
+                        f"Created database schema successfully with SRID {self.config['TARGET_CRS'].split(':')[1]}"
+                    )
+        except Exception as e:
+            logger.error(f"Failed to create database schema: {e}")
+            raise
+
+    def create_database_schema_sql(self) -> str:
+        """Generate the SQL for creating the database schema."""
+        target_srid = int(self.config["TARGET_CRS"].split(":")[1])
+        return f"""
         -- Drop existing table if exists
         DROP TABLE IF EXISTS nsw_features CASCADE;
         
         -- Create main table with all fields from the source
         CREATE TABLE nsw_features (
-            -- Primary key
             id SERIAL PRIMARY KEY,
             
-            -- Original attributes (matching source schema exactly)
+            -- Original attributes (matching source schema exactly!!)
             objectid INTEGER,
             topoid BIGINT,
             createdate BIGINT,
@@ -127,7 +150,7 @@ class NSWGeospatialETL:
             -- Geometry (transformed to target CRS)
             geometry GEOMETRY(POINT, {target_srid}),
             
-            -- Metadata fields as per requirements
+            -- Metadata fields
             source_url TEXT,
             ingestion_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             original_crs TEXT,
@@ -135,7 +158,6 @@ class NSWGeospatialETL:
             
             -- Additional metadata
             extraction_batch_id INTEGER,
-            processing_status VARCHAR(20) DEFAULT 'SUCCESS'
         );
         
         -- Create indexes for performance
@@ -159,16 +181,15 @@ class NSWGeospatialETL:
         );
         """
 
+    def export_schema_to_file(self, file_path: str = "schema.sql") -> None:
+        """Export the database schema to a file."""
         try:
-            with psycopg2.connect(**self.db_config) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(schema_sql)
-                    logger.info(
-                        f"Created database schema successfully with SRID {target_srid}"
-                    )
+            schema_sql = self.create_database_schema_sql()
+            with open(file_path, "w") as schema_file:
+                schema_file.write(schema_sql)
+            logger.info(f"Database schema exported to {file_path}")
         except Exception as e:
-            logger.error(f"Failed to create database schema: {e}")
-            raise
+            logger.error(f"Failed to export schema to file: {e}")
 
     def get_total_feature_count(self) -> int:
         """Get the total count of features from the source."""
@@ -451,7 +472,7 @@ class NSWGeospatialETL:
         return results
 
     def log_validation_results(self, results: Dict[str, int]) -> None:
-        """Log validation results to the database."""
+        """Log validation results to the database and save to a JSON file."""
         validation_status = "SUCCESS" if results["failed"] == 0 else "PARTIAL_SUCCESS"
         if results["loaded"] == 0:
             validation_status = "FAILED"
@@ -481,6 +502,14 @@ class NSWGeospatialETL:
             logger.info(f"Validation results logged: {validation_status}")
         except Exception as e:
             logger.error(f"Failed to log validation results: {e}")
+
+        # Save validation results to JSON file
+        try:
+            with open("validation_report.json", "w") as json_file:
+                json.dump(results, json_file, indent=4)
+            logger.info("Validation report saved to validation_report.json")
+        except Exception as e:
+            logger.error(f"Failed to save validation report: {e}")
 
     def run_etl_pipeline(self) -> Dict[str, int]:
         """Run the complete ETL pipeline."""
@@ -519,27 +548,9 @@ class NSWGeospatialETL:
 def main():
     """Main entry point for the ETL job."""
     try:
-        # Local development - use local config
-        try:
-            from local_config import LOCAL_CONFIG
-
-            CONFIG.update(
-                {
-                    "DB_HOST": LOCAL_CONFIG["database"]["host"],
-                    "DB_PORT": LOCAL_CONFIG["database"]["port"],
-                    "DB_NAME": LOCAL_CONFIG["database"]["database"],
-                    "DB_USER": LOCAL_CONFIG["database"]["username"],
-                    "DB_PASSWORD": LOCAL_CONFIG["database"]["password"],
-                }
-            )
-            logger.info("Running in local development mode")
-        except ImportError:
-            logger.warning(
-                "Using default configuration - ensure database settings are correct"
-            )
-
         # Initialize and run ETL
         etl = NSWGeospatialETL(CONFIG)
+        etl.export_schema_to_file("schema.sql")
         results = etl.run_etl_pipeline()
 
         # Log final results
