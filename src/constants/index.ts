@@ -4,7 +4,7 @@
 export const CRS = {
   WGS84: 'EPSG:4326',
   GDA2020: 'EPSG:7844',
-  WEB_MERCATOR: 'EPSG:3857',
+  WEB_MERCATOR: 'EPSG:3857', // default
 } as const;
 
 /**

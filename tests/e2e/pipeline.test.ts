@@ -2,23 +2,6 @@ import { ETLPipeline } from "../../src/etl/pipeline";
 import { PostgresClient } from "../../src/clients/postgres/client";
 import { appConfig } from "../../src/config/index";
 
-jest.mock("../../src/config/index", () => ({
-  appConfig: {
-    transform: { targetCRS: "EPSG:7844", requestedCRS: "EPSG:7844" },
-    source: {
-      url: "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
-    },
-    database: {
-      host: "localhost",
-      port: 5432,
-      database: "postgres",
-      user: "postgres",
-      password: "postgres",
-      ssl: false,
-    },
-  },
-}));
-
 describe("E2E: Full Pipeline Test", () => {
   let dbClient: PostgresClient;
 

@@ -85,7 +85,7 @@ export class PostgresClient {
       features.forEach(({ attributes, geometry, metadata }) => {
         values.push(
           JSON.stringify(attributes),
-          geometry, // Now contains GeoJSON string instead of WKT
+          geometry,
           metadata.source_url,
           metadata.ingestion_timestamp,
           metadata.original_crs,
