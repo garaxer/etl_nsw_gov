@@ -125,7 +125,7 @@ class NSWGeospatialETL:
             urbanity VARCHAR(10),
             
             -- Geometry (transformed to target CRS)
-            geometry GEOMETRY(GEOMETRY, {target_srid}),
+            geometry GEOMETRY(POINT, {target_srid}),
             
             -- Metadata fields as per requirements
             source_url TEXT,
@@ -372,13 +372,17 @@ class NSWGeospatialETL:
                         # feature[27] is the geometry WKT, we add target_srid after it
                         enhanced_feature = feature[:28] + (target_srid,) + feature[28:]
                         enhanced_features.append(enhanced_feature)
-                    
+
                     execute_batch(cur, insert_sql, enhanced_features, page_size=100)
                     return len(features)
         except Exception as e:
             logger.error(f"Failed to load batch: {e}")
-            logger.error(f"Feature tuple length: {len(features[0]) if features else 'No features'}")
-            logger.error(f"Expected parameters: 34")  # 27 attrs + geometry + srid + 6 metadata fields
+            logger.error(
+                f"Feature tuple length: {len(features[0]) if features else 'No features'}"
+            )
+            logger.error(
+                f"Expected parameters: 34"
+            )  # 27 attrs + geometry + srid + 6 metadata fields
             raise
 
     def stream_process_features(self) -> Dict[str, int]:
@@ -551,6 +555,7 @@ def main():
     except Exception as e:
         logger.error(f"ETL job failed: {e}")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
