@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import type { TransformedFeature, ValidationResult, DatabaseConfig } from "../../types/index";
 import { logger } from "../../utils/logger";
+import { appConfig } from "../../config";
 
 /**
  * PostgreSQL/PostGIS database client
@@ -41,7 +42,7 @@ export class PostgresClient {
         await client.query(`
         CREATE TABLE ${this.tableName} (
           id SERIAL PRIMARY KEY,
-          geometry GEOMETRY(POINT, 4326),
+          geometry GEOMETRY(POINT, ${appConfig.transform.targetCRS.split(':')[1]}),
           source_url TEXT NOT NULL,
           ingestion_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
           original_crs TEXT NOT NULL,
