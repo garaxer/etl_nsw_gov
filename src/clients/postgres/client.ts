@@ -46,7 +46,36 @@ export class PostgresClient {
           ingestion_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
           original_crs TEXT NOT NULL,
           transformed_crs TEXT,
-          attributes JSONB NOT NULL
+          attributes JSONB NOT NULL,
+          
+          -- Individual attribute columns with proper types
+          msoid INTEGER,
+          topoid BIGINT,
+          enddate BIGINT,
+          objectid INTEGER,
+          urbanity VARCHAR(10),
+          relevance INTEGER,
+          shapeuuid UUID,
+          startdate BIGINT,
+          centroidid INTEGER,
+          changetype VARCHAR(10),
+          createdate BIGINT,
+          lastupdate BIGINT,
+          generalname TEXT,
+          classsubtype INTEGER,
+          processstate VARCHAR(50),
+          objectmoddate BIGINT,
+          featuremoddate BIGINT,
+          generalnameoid INTEGER,
+          alternativelabel TEXT,
+          verticalaccuracy NUMERIC,
+          capturemethodcode INTEGER,
+          capturesourcecode INTEGER,
+          operationalstatus INTEGER,
+          buildingcomplextype INTEGER,
+          planimetricaccuracy NUMERIC,
+          featurereliabilitydate BIGINT,
+          attributereliabilitydate BIGINT
         );
       `);
 
@@ -55,6 +84,23 @@ export class PostgresClient {
         );
         await client.query(
           `CREATE INDEX idx_${this.tableName}_attributes ON ${this.tableName} USING GIN (attributes);`
+        );
+        
+        // Add indexes for commonly queried individual attribute columns
+        await client.query(
+          `CREATE INDEX idx_${this.tableName}_objectid ON ${this.tableName} (objectid);`
+        );
+        await client.query(
+          `CREATE INDEX idx_${this.tableName}_generalname ON ${this.tableName} (generalname);`
+        );
+        await client.query(
+          `CREATE INDEX idx_${this.tableName}_operationalstatus ON ${this.tableName} (operationalstatus);`
+        );
+        await client.query(
+          `CREATE INDEX idx_${this.tableName}_urbanity ON ${this.tableName} (urbanity);`
+        );
+        await client.query(
+          `CREATE INDEX idx_${this.tableName}_classsubtype ON ${this.tableName} (classsubtype);`
         );
 
         logger.info(`Schema initialized: ${this.tableName}`);
@@ -75,30 +121,66 @@ export class PostgresClient {
       await client.query("BEGIN");
 
       const values: any[] = [];
+      // 6 original columns + 26 attribute columns = 32 total columns (id is auto-generated)
+      // Actually 33 columns in the INSERT statement
+      const columnsPerFeature = 33;
       const placeholders = features.map((_, i) => {
-        const offset = i * 6;
-        return `($${offset + 1}, ST_GeomFromGeoJSON($${offset + 2}), $${
-          offset + 3
-        }, $${offset + 4}, $${offset + 5}, $${offset + 6})`;
+        const offset = i * columnsPerFeature;
+        const params = Array.from({ length: columnsPerFeature }, (_, j) => `$${offset + j + 1}`);
+        return `(${params.join(', ')})`;
       });
 
       features.forEach(({ attributes, geometry, metadata }) => {
+        const attrs = attributes as any;
         values.push(
+          // Original columns (6)
           JSON.stringify(attributes),
           geometry,
           metadata.source_url,
           metadata.ingestion_timestamp,
           metadata.original_crs,
-          metadata.transformed_crs
+          metadata.transformed_crs,
+          
+          // Individual attribute columns (26)
+          attrs.msoid || null,
+          attrs.topoid || null,
+          attrs.enddate || null,
+          attrs.objectid || null,
+          attrs.urbanity || null,
+          attrs.relevance || null,
+          attrs.shapeuuid || null,
+          attrs.startdate || null,
+          attrs.centroidid || null,
+          attrs.changetype || null,
+          attrs.createdate || null,
+          attrs.lastupdate || null,
+          attrs.generalname || null,
+          attrs.classsubtype || null,
+          attrs.processstate || null,
+          attrs.objectmoddate || null,
+          attrs.featuremoddate || null,
+          attrs.generalnameoid || null,
+          attrs.alternativelabel || null,
+          attrs.verticalaccuracy || null,
+          attrs.capturemethodcode || null,
+          attrs.capturesourcecode || null,
+          attrs.operationalstatus || null,
+          attrs.buildingcomplextype || null,
+          attrs.planimetricaccuracy || null,
+          attrs.featurereliabilitydate || null,
+          attrs.attributereliabilitydate || null
         );
       });
 
       await client.query(
-        `INSERT INTO ${
-          this.tableName
-        } (attributes, geometry, source_url, ingestion_timestamp, original_crs, transformed_crs) VALUES ${placeholders.join(
-          ", "
-        )}`,
+        `INSERT INTO ${this.tableName} (
+          attributes, geometry, source_url, ingestion_timestamp, original_crs, transformed_crs,
+          msoid, topoid, enddate, objectid, urbanity, relevance, shapeuuid, startdate,
+          centroidid, changetype, createdate, lastupdate, generalname, classsubtype,
+          processstate, objectmoddate, featuremoddate, generalnameoid, alternativelabel,
+          verticalaccuracy, capturemethodcode, capturesourcecode, operationalstatus,
+          buildingcomplextype, planimetricaccuracy, featurereliabilitydate, attributereliabilitydate
+        ) VALUES ${placeholders.join(", ")}`,
         values
       );
 
