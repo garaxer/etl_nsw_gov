@@ -1,0 +1,19 @@
+info: Fetching URL: https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&f=json&outFields=*&returnGeometry=true&resultOffset=76000&resultRecordCount=1000&outSR=4326 (attempt 1/4) {"timestamp":"2025-10-09T05:23:21.300Z"}
+info: Transformed 76000 features {"timestamp":"2025-10-09T05:23:21.301Z"}
+info: Loaded 100 features (total: 76000) {"timestamp":"2025-10-09T05:23:21.470Z"}
+info: Fetched 620 features {"timestamp":"2025-10-09T05:23:22.856Z"}
+info: Transformed 76100 features {"timestamp":"2025-10-09T05:23:22.858Z"}
+info: Loaded 100 features (total: 76100) {"timestamp":"2025-10-09T05:23:23.014Z"}
+info: Transformed 76200 features {"timestamp":"2025-10-09T05:23:23.016Z"}
+info: Loaded 100 features (total: 76200) {"timestamp":"2025-10-09T05:23:23.183Z"}
+info: Transformed 76300 features {"timestamp":"2025-10-09T05:23:23.186Z"}
+info: Loaded 100 features (total: 76300) {"timestamp":"2025-10-09T05:23:23.352Z"}
+info: Transformed 76400 features {"timestamp":"2025-10-09T05:23:23.354Z"}
+info: Loaded 100 features (total: 76400) {"timestamp":"2025-10-09T05:23:23.516Z"}
+info: Transformed 76500 features {"timestamp":"2025-10-09T05:23:23.518Z"}
+info: Loaded 100 features (total: 76500) {"timestamp":"2025-10-09T05:23:23.687Z"}
+info: Transformed 76600 features {"timestamp":"2025-10-09T05:23:23.689Z"}
+info: Loaded 100 features (total: 76600) {"timestamp":"2025-10-09T05:23:23.854Z"}
+info: Loaded 20 features (total: 76620) {"timestamp":"2025-10-09T05:23:23.962Z"}
+info: Validation: 76620 -> 76620 (PASS) {"timestamp":"2025-10-09T05:23:24.039Z"}
+info: Database connections closed {"timestamp":"2025-10-09T05:23:24.040Z"}

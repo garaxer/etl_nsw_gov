@@ -10,7 +10,7 @@ import { appConfig } from '../config/index';
 export class PostGISLoader extends Writable {
   private readonly client: PostgresClient;
   private batch: TransformedFeature[] = [];
-  private readonly batchSize = 100;
+  private readonly batchSize = appConfig.loader.batchSize;
   private loadedCount = 0;
 
   constructor() {

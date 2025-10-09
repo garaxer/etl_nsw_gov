@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import type { ETLConfig } from '../types/index';
-import { CRS, BATCH, RETRY } from '../constants/index';
+import { CRS } from '../constants/index';
 
 /**
  * Application configuration with environment variable overrides
@@ -8,9 +8,12 @@ import { CRS, BATCH, RETRY } from '../constants/index';
 export const appConfig: ETLConfig = {
   source: {
     url: process.env.ESRI_SERVICE_URL ?? 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3',
-    batchSize: parseInt(process.env.BATCH_SIZE ?? BATCH.DEFAULT_SIZE.toString(), 10),
-    maxRetries: parseInt(process.env.MAX_RETRIES ?? RETRY.MAX_ATTEMPTS.toString(), 10),
-    retryDelay: parseInt(process.env.RETRY_DELAY ?? RETRY.DEFAULT_DELAY.toString(), 10),
+    batchSize: parseInt(process.env.EXTRACT_BATCH_SIZE ?? '1000', 10),
+    maxRetries: parseInt(process.env.MAX_RETRIES ?? '3', 10),
+    retryDelay: parseInt(process.env.RETRY_DELAY ?? '1000', 10),
+  },
+  loader: {
+    batchSize: parseInt(process.env.LOAD_BATCH_SIZE ?? '500', 10),
   },
   transform: {
     targetCRS: process.env.TARGET_CRS ?? CRS.GDA2020,

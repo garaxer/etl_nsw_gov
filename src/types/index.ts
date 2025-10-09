@@ -62,6 +62,9 @@ export const ETLConfigSchema = z.object({
     maxRetries: z.number(),
     retryDelay: z.number(),
   }),
+  loader: z.object({
+    batchSize: z.number(),
+  }),
   transform: z.object({
     targetCRS: z.string(),
     requestedCRS: z.string(),

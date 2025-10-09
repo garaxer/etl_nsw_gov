@@ -26,7 +26,7 @@ describe("E2E: Full Pipeline Test", () => {
     // Verify features were loaded into database
     const count = await dbClient.getCount();
     expect(count).toBeGreaterThan(0);
-    expect(count).toBeLessThanOrEqual(4000); // Max 2 batches * 2000 batch size (actual batch size from API)
+    expect(count).toBeLessThanOrEqual(appConfig.source.batchSize * 2); // Max 2 batches * 2000 batch size (actual batch size from API)
 
     // Verify pipeline completed successfully
     const status = pipeline.getStatus();

@@ -121,8 +121,6 @@ export class PostgresClient {
       await client.query("BEGIN");
 
       const values: any[] = [];
-      // 6 original columns + 26 attribute columns = 32 total columns (id is auto-generated)
-      // Actually 33 columns in the INSERT statement
       const columnsPerFeature = 33;
       const placeholders = features.map((_, i) => {
         const offset = i * columnsPerFeature;
