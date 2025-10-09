@@ -345,7 +345,8 @@ class NSWGeospatialETL:
         # Extract SRID from TARGET_CRS (e.g., "EPSG:7844" -> 7844)
         target_srid = int(self.config["TARGET_CRS"].split(":")[1])
 
-        insert_sql = f"""
+        # Use proper parameterized query - include ALL fields including processing_status
+        insert_sql = """
         INSERT INTO nsw_features (
             objectid, topoid, createdate, objectmoddate, featuremoddate,
             classsubtype, featurereliabilitydate, attributereliabilitydate,
@@ -358,17 +359,27 @@ class NSWGeospatialETL:
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            ST_GeomFromText(%s, {target_srid}), %s, %s, %s, %s, %s
+            ST_GeomFromText(%s, %s), %s, %s, %s, %s, %s, %s
         )
         """
 
         try:
             with psycopg2.connect(**self.db_config) as conn:
                 with conn.cursor() as cur:
-                    execute_batch(cur, insert_sql, features, page_size=100)
+                    # Modify each feature tuple to include target_srid as a parameter
+                    enhanced_features = []
+                    for feature in features:
+                        # Insert target_srid as parameter after geometry (position 27)
+                        # feature[27] is the geometry WKT, we add target_srid after it
+                        enhanced_feature = feature[:28] + (target_srid,) + feature[28:]
+                        enhanced_features.append(enhanced_feature)
+                    
+                    execute_batch(cur, insert_sql, enhanced_features, page_size=100)
                     return len(features)
         except Exception as e:
             logger.error(f"Failed to load batch: {e}")
+            logger.error(f"Feature tuple length: {len(features[0]) if features else 'No features'}")
+            logger.error(f"Expected parameters: 35")  # 27 attrs + geometry + srid + 6 metadata fields
             raise
 
     def stream_process_features(self) -> Dict[str, int]:

@@ -550,18 +550,18 @@ def get_glue_configuration():
                 pass
 
         # Get database password from AWS Secrets Manager if provided
-        db_password = CONFIG["DB_PASSWORD"]  # Default
-        if "DB_PASSWORD_SECRET_ARN" in args:
-            try:
-                secrets_client = boto3.client("secretsmanager")
-                secret_response = secrets_client.get_secret_value(
-                    SecretId=args["DB_PASSWORD_SECRET_ARN"]
-                )
-                # Assume secret is a simple string, or parse JSON if needed
-                db_password = secret_response["SecretString"]
-                logger.info("Retrieved database password from Secrets Manager")
-            except Exception as e:
-                logger.warning(f"Failed to retrieve secret: {e}, using default")
+        # db_password = CONFIG["DB_PASSWORD"]  # Default
+        # if "DB_PASSWORD_SECRET_ARN" in args:
+        #     try:
+        #         secrets_client = boto3.client("secretsmanager")
+        #         secret_response = secrets_client.get_secret_value(
+        #             SecretId=args["DB_PASSWORD_SECRET_ARN"]
+        #         )
+        #         # Assume secret is a simple string, or parse JSON if needed
+        #         db_password = secret_response["SecretString"]
+        #         logger.info("Retrieved database password from Secrets Manager")
+        #     except Exception as e:
+        #         logger.warning(f"Failed to retrieve secret: {e}, using default")
 
         # Build Glue configuration
         glue_config = CONFIG.copy()
@@ -570,7 +570,7 @@ def get_glue_configuration():
                 "DB_HOST": args.get("DB_HOST", CONFIG["DB_HOST"]),
                 "DB_NAME": args.get("DB_NAME", CONFIG["DB_NAME"]),
                 "DB_USER": args.get("DB_USER", CONFIG["DB_USER"]),
-                "DB_PASSWORD": db_password,
+                "DB_PASSWORD": args.get("DB_PASSWORD", CONFIG["DB_PASSWORD"]),
                 "SOURCE_URL": args.get("SOURCE_URL", CONFIG["SOURCE_URL"]),
                 "REQUESTED_CRS": args.get("REQUESTED_CRS", CONFIG["REQUESTED_CRS"]),
                 "TARGET_CRS": args.get("TARGET_CRS", CONFIG["TARGET_CRS"]),
