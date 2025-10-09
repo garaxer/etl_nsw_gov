@@ -9,27 +9,15 @@ Python-based ETL pipeline that extracts geospatial data from NSW ESRI Feature Se
 - **Data Validation**: Built-in validation and error handling
 - **Production Ready**: Comprehensive logging and monitoring
 
-## Architecture
-
-```
-NSW ESRI API → Extract → Transform → PostgreSQL/PostGIS
-              (HTTP)    (CRS)      (Batch Insert)
-```
-
 ## Prerequisites
 
 - Python 3.13+
 - PostgreSQL with PostGIS extension
 - `uv` package manager (recommended)
 
-## Quick Start
+## Setup instructions
 
-### 1. Install Dependencies
-```bash
-uv sync --dev  # Installs all dependencies including pytest
-```
-
-### 2. Configure Database
+### 1. Configure Database
 Create `local_config.py`:
 ```python
 LOCAL_CONFIG = {
@@ -43,15 +31,59 @@ LOCAL_CONFIG = {
 }
 ```
 
-### 3. Run ETL Pipeline
+### 2. Run ETL Pipeline
 ```bash
-uv run python main.py
+uv run main.py
+```
+
+### 3. Install Dependencies
+```bash
+uv sync --dev  # Installs all dependencies including pytest
 ```
 
 ### 4. Run Tests
 ```bash
 uv run python -m pytest test_nsw_geospatial_etl.py -v
 ```
+
+# Assumptions
+1. 
+Decided on extract all at once as we can fit the dataset into memory quite easily.
+E (extract all) → T (transform) → L (load)
+However, extracting everything first increases memory use and delays validation. A streaming (chunked) pattern is usually better for large layers.
+I have added a switch to allow for a streaming mode for larger datasets.
+
+2.
+An outSR for 7844 was not used to showcase the transformation, this query can be used to validate the results when compared against the transformed results
+
+https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&f=json&resultRecordCount=1&returnGeometry=true&resultOffset=2&outFields=*&outSR=7844
+
+SELECT * FROM nsw_features where objectid=653
+
+3.
+Something like pyspark could be used
+
+4. 
+To host it, I would would add a simple wrapper for aws glue, starting a sparksession.
+https://github.com/garaxer/etl_nsw_gov/blob/main/python/glue.py
+
+## Architecture
+
+```
+NSW ESRI API → Extract → Transform → PostgreSQL/PostGIS
+              (HTTP)    (CRS)      (Batch Insert)
+```
+### Tooling
+
+This ETL pipeline leverages a combination of industry-standard tools and libraries to ensure robustness and scalability:
+- **Python**: The core programming language for the ETL pipeline, chosen for its rich ecosystem and ease of use.
+- **PostgreSQL/PostGIS**: A powerful relational database with spatial capabilities, used for storing and querying geospatial data.
+- **psycopg2**: A PostgreSQL adapter for Python, enabling efficient database interactions.
+- **pyproj**: A library for coordinate system transformations, ensuring accurate reprojection of geometries.
+- **shapely**: A library for geometry processing, used to handle and validate spatial data.
+- **requests**: A simple HTTP library for interacting with the NSW ESRI Feature Service API.
+- **pytest**: A testing framework for ensuring code quality and reliability.
+- **uv**: A modern Python package manager for dependency management and task automation.
 
 ### Target Schema
 ```sql
@@ -70,7 +102,7 @@ CREATE TABLE nsw_features (
 ### Processing Settings
 ```python
 CONFIG = {
-    "BATCH_SIZE": 1000,        # Records per batch
+    "EXTRACT_BATCH_SIZE": 1000,# Records per batch
     "MAX_RETRIES": 3,          # API retry attempts
     "CHECKPOINT_INTERVAL": 10, # Logging frequency
 }
@@ -128,4 +160,38 @@ psql -c "SELECT PostGIS_Version();"
 curl "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1=1&returnCountOnly=true&f=json"
 ```
 
+# Sample queries
+```SQL
+-- Count total features in the database
+SELECT COUNT(*) AS total_features FROM nsw_features;
 
+-- Count distinct object IDs to ensure uniqueness
+SELECT COUNT(DISTINCT objectid) AS distinct_object_ids FROM nsw_features;
+
+-- Count features with NULL geometry
+SELECT COUNT(*) AS null_geometry_count FROM nsw_features WHERE geometry IS NULL;
+
+-- Validate feature counts against the source
+-- Replace <source_count> with the actual count from the API - https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&returnCountOnly=true&f=json
+SELECT 
+    (SELECT COUNT(*) FROM nsw_features) AS loaded_count,
+    <source_count> AS source_count,
+    <source_count> - (SELECT COUNT(*) FROM nsw_features) AS discrepancy;
+
+-- Analyze geometry types (if mixed geometries exist)
+SELECT ST_GeometryType(geometry) AS geometry_type, COUNT(*)
+FROM nsw_features
+GROUP BY ST_GeometryType(geometry)
+ORDER BY COUNT(*) DESC;
+
+-- Check for duplicate object IDs (should return zero rows)
+SELECT objectid, COUNT(*)
+FROM nsw_features
+GROUP BY objectid
+HAVING COUNT(*) > 1;
+
+-- Check ingestion timestamps for anomalies
+SELECT MIN(ingestion_timestamp) AS first_ingestion,
+       MAX(ingestion_timestamp) AS last_ingestion
+FROM nsw_features;
+```
