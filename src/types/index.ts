@@ -43,7 +43,7 @@ export const DatabaseConfigSchema = z.object({
   host: z.string(),
   port: z.number(),
   database: z.string(),
-  username: z.string(),
+  user: z.string(),
   password: z.string(),
   ssl: z.boolean().optional(),
   pool: z.object({

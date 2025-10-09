@@ -36,7 +36,7 @@ Environment Variables:
   DB_HOST        - PostgreSQL host
   DB_PORT        - PostgreSQL port
   DB_NAME        - Database name
-  DB_USER        - Database username
+  DB_USER        - Database user
   DB_PASSWORD    - Database password
   ESRI_SERVICE_URL - ESRI Feature Service URL
   TARGET_CRS     - Target coordinate reference system
