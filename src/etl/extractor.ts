@@ -5,6 +5,7 @@ import { fetchJsonWithRetry } from '../utils/fetch';
 import { ESRIUrlBuilder } from '../utils/url-builder';
 import { appConfig } from '../config/index';
 import { CRS, ESRI_WKID } from '../constants/index';
+import { GeospatialTransformer } from './transformer';
 
 /**
  * Streaming extractor for ESRI Feature Service
@@ -21,7 +22,7 @@ export class ESRIExtractor extends Readable {
   private readonly maxBatches: number | undefined;
   private readonly requestedCRS: string;
   private batchesFetched = 0;
-  private transformer?: any; // Reference to transformer to set spatial reference
+  private transformer?: GeospatialTransformer; // Reference to transformer to set spatial reference
 
   constructor(maxBatches?: number) {
     super({ objectMode: true });
@@ -37,7 +38,7 @@ export class ESRIExtractor extends Readable {
   /**
    * Set reference to transformer so we can pass spatial reference info
    */
-  setTransformer(transformer: any): void {
+  setTransformer(transformer: GeospatialTransformer): void {
     this.transformer = transformer;
   }
 

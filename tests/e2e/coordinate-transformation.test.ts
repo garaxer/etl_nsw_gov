@@ -5,14 +5,14 @@ import { ESRI_WKID } from "../../src/constants/index";
 import type { ESRIFeature } from "../../src/types/index";
 
 // Mock config for E2E test
-jest.mock('../../src/config/index', () => ({
+jest.mock("../../src/config/index", () => ({
   appConfig: {
-    transform: { 
-      targetCRS: 'EPSG:7844', // Always transform to GDA2020
-      requestedCRS: 'EPSG:7844', // What we request from ESRI
+    transform: {
+      targetCRS: "EPSG:7844", // Always transform to GDA2020
+      requestedCRS: "EPSG:7844", // What we request from ESRI
     },
     source: {
-      url: 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3',
+      url: "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
     },
   },
 }));
@@ -53,7 +53,7 @@ describe("E2E: Coordinate Transformation Verification", () => {
 
     // Step 2: Transform the first feature to GDA2020
     const firstFeature = dataWithoutOutSR.features[0] as ESRIFeature;
-    
+
     // IMPORTANT: Set the spatial reference from the response before transforming
     transformer.setResponseSpatialReference(dataWithoutOutSR.spatialReference);
 
@@ -107,7 +107,6 @@ describe("E2E: Coordinate Transformation Verification", () => {
       firstFeatureGDA2020.geometry.y,
       3
     );
-
     // Log the comparison for debugging
     console.log("Transformation verification:");
     console.log("Original CRS:", dataWithoutOutSR.spatialReference);

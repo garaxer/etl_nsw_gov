@@ -28,7 +28,7 @@ export class GeospatialTransformer extends Transform {
   private readonly requestedCRS: string;
   private readonly sourceUrl: string;
   private transformedCount = 0;
-  private responseSpatialReference?: { wkid: number; latestWkid?: number };
+  private responseSpatialReference?: { wkid: number; latestWkid?: number | undefined };
 
   /**
    * Creates a new GeospatialTransformer instance
@@ -69,7 +69,7 @@ export class GeospatialTransformer extends Transform {
    * Set the spatial reference that came back from the ESRI response
    * This should be called by the extractor after receiving the first batch
    */
-  setResponseSpatialReference(spatialReference: { wkid: number; latestWkid?: number }): void {
+  setResponseSpatialReference(spatialReference: { wkid: number; latestWkid?: number | undefined }): void {
     this.responseSpatialReference = spatialReference;
     const actualCRS = this.wkidToCRS(spatialReference.latestWkid || spatialReference.wkid);
     logger.info(`Response spatial reference: WKID ${spatialReference.wkid} (${actualCRS})`);
