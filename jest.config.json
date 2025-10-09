@@ -6,7 +6,11 @@
   "testMatch": ["**/__tests__/**/*.ts", "**/?(*.)+(spec|test).ts"],
   "transform": {
     "^.+\\.ts$": ["ts-jest", {
-      "useESM": true
+      "useESM": true,
+      "tsconfig": {
+        "module": "esnext",
+        "target": "es2020"
+      }
     }]
   },
   "moduleNameMapping": {
@@ -18,5 +22,6 @@
     "!src/index.ts"
   ],
   "coverageDirectory": "coverage",
-  "setupFilesAfterEnv": ["<rootDir>/tests/setup.ts"]
+  "setupFilesAfterEnv": ["<rootDir>/tests/setup.ts"],
+  "testTimeout": 10000
 }

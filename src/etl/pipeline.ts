@@ -1,16 +1,15 @@
 import { pipeline } from 'stream';
 import { promisify } from 'util';
-import { ESRIExtractor } from './extractor.js';
-import { GeospatialTransformer } from './transformer.js';
-import { PostGISLoader } from './loader.js';
-import { logger, Timer } from '../utils/logger.js';
-import type { PipelineStatus, ValidationResult } from '../types/index.js';
+import { ESRIExtractor } from './extractor';
+import { GeospatialTransformer } from './transformer';
+import { PostGISLoader } from './loader';
+import { logger, Timer } from '../utils/logger';
+import type { PipelineStatus, ValidationResult } from '../types/index';
 
 const pipelineAsync = promisify(pipeline);
 
 /**
  * Main ETL Pipeline orchestrator
- * Coordinates extract, transform, and load operations with streaming
  */
 export class ETLPipeline {
   private status: PipelineStatus = {
@@ -19,36 +18,23 @@ export class ETLPipeline {
     errors: [],
   };
 
-  /**
-   * Execute the complete ETL pipeline
-   */
   async execute(): Promise<void> {
     const timer = new Timer('ETL Pipeline');
-
+    
     try {
       this.updateStatus({ status: 'running', startTime: new Date() });
-      logger.info('Starting ETL pipeline execution');
+      
+      const [extractor, transformer, loader] = [
+        new ESRIExtractor(),
+        new GeospatialTransformer(),
+        new PostGISLoader(),
+      ];
 
-      // Create streaming components
-      const extractor = new ESRIExtractor();
-      const transformer = new GeospatialTransformer();
-      const loader = new PostGISLoader();
-
-      // Set up progress monitoring
       this.setupProgressMonitoring(extractor, transformer, loader);
-
-      // Execute streaming pipeline
-      await pipelineAsync(
-        extractor,
-        transformer,
-        loader,
-      );
-
-      // Validate results
+      await pipelineAsync(extractor, transformer, loader);
+      
       const validation = await loader.validateData();
-      await this.logValidationResults(validation);
-
-      // Clean up
+      this.logValidation(validation);
       await loader.close();
 
       this.updateStatus({
@@ -57,9 +43,7 @@ export class ETLPipeline {
         featuresProcessed: loader.getStats().loadedCount,
       });
 
-      logger.info('ETL pipeline completed successfully');
       timer.end();
-
     } catch (error) {
       this.handleError(error as Error);
       timer.end();
@@ -67,110 +51,61 @@ export class ETLPipeline {
     }
   }
 
-  /**
-   * Set up progress monitoring for pipeline components
-   */
-  private setupProgressMonitoring(
-    extractor: ESRIExtractor,
-    transformer: GeospatialTransformer,
-    loader: PostGISLoader,
-  ): void {
-    const progressInterval = setInterval(() => {
-      const extractorProgress = extractor.getProgress();
-      const transformerStats = transformer.getStats();
-      const loaderStats = loader.getStats();
+  private setupProgressMonitoring(extractor: ESRIExtractor, transformer: GeospatialTransformer, loader: PostGISLoader): void {
+    const interval = setInterval(() => {
+      const progress = extractor.getProgress();
+      const stats = { transformer: transformer.getStats(), loader: loader.getStats() };
 
       const statusUpdate: Partial<PipelineStatus> = {
-        featuresProcessed: loaderStats.loadedCount,
-        currentBatch: Math.floor(extractorProgress.processed / 1000),
+        featuresProcessed: stats.loader.loadedCount,
+        currentBatch: Math.floor(progress.processed / 1000),
       };
 
-      if (extractorProgress.total !== undefined) {
-        statusUpdate.featuresTotal = extractorProgress.total;
-      }
-
+      if (progress.total) statusUpdate.featuresTotal = progress.total;
       this.updateStatus(statusUpdate);
 
-      logger.info(`Progress: Extracted=${extractorProgress.processed}, Transformed=${transformerStats.transformedCount}, Loaded=${loaderStats.loadedCount}`);
-    }, 10000); // Log progress every 10 seconds
+      logger.info(`Progress: E=${progress.processed}, T=${stats.transformer.transformedCount}, L=${stats.loader.loadedCount}`);
+    }, 10000);
 
-    // Clear interval when pipeline completes or errors
-    extractor.on('end', () => clearInterval(progressInterval));
-    extractor.on('error', () => clearInterval(progressInterval));
+    extractor.on('end', () => clearInterval(interval));
+    extractor.on('error', () => clearInterval(interval));
   }
 
-  /**
-   * Handle pipeline errors
-   */
   private handleError(error: Error): void {
-    logger.error('ETL Pipeline failed:', error);
-
-    this.updateStatus({
-      status: 'failed',
-      endTime: new Date(),
-    });
-
+    this.updateStatus({ status: 'failed', endTime: new Date() });
+    
     const errorEntry: { timestamp: Date; message: string; stack?: string } = {
       timestamp: new Date(),
       message: error.message,
     };
-
-    if (error.stack) {
-      errorEntry.stack = error.stack;
-    }
-
+    
+    if (error.stack) errorEntry.stack = error.stack;
     this.status.errors.push(errorEntry);
   }
 
-  /**
-   * Update pipeline status
-   */
   private updateStatus(updates: Partial<PipelineStatus>): void {
     this.status = { ...this.status, ...updates };
   }
 
-  /**
-   * Get current pipeline status
-   */
+  private logValidation({ sourceCount, destinationCount, isValid, discrepancies }: ValidationResult): void {
+    logger.info(`Validation: ${sourceCount} -> ${destinationCount} (${isValid ? 'PASS' : 'FAIL'})`);
+    if (discrepancies.length) discrepancies.forEach(d => logger.warn(d));
+  }
+
   getStatus(): PipelineStatus {
     return { ...this.status };
   }
-
-  /**
-   * Log validation results
-   */
-  private async logValidationResults(validation: ValidationResult): Promise<void> {
-    logger.info('=== DATA VALIDATION RESULTS ===');
-    logger.info(`Source features: ${validation.sourceCount}`);
-    logger.info(`Destination features: ${validation.destinationCount}`);
-    logger.info(`Validation status: ${validation.isValid ? 'PASSED' : 'FAILED'}`);
-
-    if (validation.discrepancies.length > 0) {
-      logger.warn('Discrepancies found:');
-      validation.discrepancies.forEach(discrepancy => {
-        logger.warn(`- ${discrepancy}`);
-      });
-    }
-
-    logger.info('================================');
-  }
 }
 
-/**
- * Standalone pipeline execution function
- */
 export async function runETLPipeline(): Promise<void> {
-  const pipeline = new ETLPipeline();
-  await pipeline.execute();
+  await new ETLPipeline().execute();
 }
 
 // Execute if called directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMainModule = process.argv[1] && process.argv[1].endsWith('pipeline.ts') || process.argv[1]?.endsWith('pipeline.js');
+if (isMainModule) {
   runETLPipeline()
-    .then(() => {
-      logger.info('ETL pipeline completed successfully');
-      process.exit(0);
-    })
+    .then(() => process.exit(0))
     .catch((error) => {
       logger.error('ETL pipeline failed:', error);
       process.exit(1);

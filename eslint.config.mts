@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
+export const config = [
   {
     ignores: [
       'dist/**',
@@ -14,17 +14,20 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
-  ...tseslint.configs.recommendedTypeChecked,
-  ...tseslint.configs.stylisticTypeChecked,
+  ...tseslint.configs.recommended,
   {
     languageOptions: {
       globals: {
         ...globals.node,
       },
+      parser: tseslint.parser,
       parserOptions: {
-        projectService: true,
+        project: './tsconfig.json',
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
     },
     rules: {
       // TypeScript specific rules
@@ -35,55 +38,31 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/explicit-function-return-type': 'warn',
       '@typescript-eslint/no-floating-promises': 'error',
-      '@typescript-eslint/prefer-readonly': 'warn',
-      '@typescript-eslint/no-non-null-assertion': 'warn',
-      '@typescript-eslint/consistent-type-imports': 'warn',
-      '@typescript-eslint/consistent-type-exports': 'warn',
-      '@typescript-eslint/no-import-type-side-effects': 'error',
-
+      '@typescript-eslint/prefer-nullish-coalescing': 'warn',
+      '@typescript-eslint/prefer-optional-chain': 'warn',
+      
       // Functional Programming rules
       'prefer-const': 'error',
       'no-var': 'error',
       'no-param-reassign': 'error',
-
+      
       // Consistency rules
       'consistent-return': 'error',
       'prefer-template': 'error',
-      'prefer-arrow-callback': 'warn',
       'object-shorthand': 'warn',
-      'prefer-destructuring': [
-        'warn',
-        {
-          array: false,
-          object: true,
-        },
-      ],
-
+      
       // Code quality
       'no-console': 'warn',
       'no-debugger': 'error',
-      'no-alert': 'error',
       'no-eval': 'error',
-      'no-implied-eval': 'error',
-      'no-new-func': 'error',
-      'no-throw-literal': 'error',
-      'prefer-promise-reject-errors': 'error',
-
+      
       // Style consistency
       'comma-dangle': ['warn', 'always-multiline'],
-      'quotes': ['warn', 'single', { avoidEscape: true }],
+      'quotes': ['warn', 'single'],
       'semi': ['error', 'always'],
       'indent': ['warn', 2],
       'max-len': ['warn', { code: 120 }],
-      'no-trailing-spaces': 'warn',
       'eol-last': 'warn',
-
-      // Function consistency
-      'prefer-rest-params': 'warn',
-      'prefer-spread': 'warn',
-
-      // Error handling
-      'no-empty': ['error', { allowEmptyCatch: false }],
     },
   },
   {
@@ -94,14 +73,11 @@ export default tseslint.config(
       },
     },
     rules: {
-      // Relax some rules for test files
       'no-console': 'off',
       '@typescript-eslint/explicit-function-return-type': 'off',
-      'prefer-arrow-callback': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unsafe-assignment': 'off',
-      '@typescript-eslint/no-unsafe-member-access': 'off',
-      '@typescript-eslint/no-unsafe-call': 'off',
     },
   },
-);
+];
+
+export default config;

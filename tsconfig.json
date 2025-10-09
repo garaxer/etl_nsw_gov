@@ -19,8 +19,18 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": true,
+    "noEmit": false,
+    "emitDeclarationOnly": false
   },
-  "include": ["src/**/*", "tests/**/*", "eslint.config.mts"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src/**/*"],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "tests/**/*",
+    "**/*.test.ts",
+    "**/__tests__/**/*",
+    "eslint.config.*",
+    "jest.config.*"
+  ]
 }

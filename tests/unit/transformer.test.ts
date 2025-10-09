@@ -1,15 +1,15 @@
-import { GeospatialTransformer } from '../../src/etl/transformer.js';
-import type { ESRIFeature } from '../../src/types/index.js';
+import { GeospatialTransformer } from '../../src/etl/transformer';
+import type { ESRIFeature } from '../../src/types/index';
 
-// Mock the config to avoid loading actual config during tests
-jest.mock('../../src/config/index.js', () => ({
+// Mock the config for GDA2020 transformation
+jest.mock('../../src/config/index', () => ({
   appConfig: {
     transform: {
       sourceCRS: 'EPSG:4326',
-      targetCRS: 'EPSG:7844',
+      targetCRS: 'EPSG:7844', // GDA2020
     },
     source: {
-      url: 'https://test.example.com/service',
+      url: 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3',
     },
   },
 }));
@@ -25,66 +25,94 @@ describe('GeospatialTransformer', () => {
     transformer.destroy();
   });
 
-  it('should transform ESRI feature to WKT format', (done) => {
-    const mockFeature: ESRIFeature = {
-      attributes: {
-        name: 'Test Feature',
-        category: 'Landmark',
-        id: 123,
+  const testFeatures = [
+    {
+      name: 'ST MARIA GORETTI CHURCH',
+      input: {
+        attributes: { generalname: 'ST MARIA GORETTI CHURCH', category: 'Religious', objectid: 1 },
+        geometry: { x: 142.04063906260185, y: -34.094207743369019, spatialReference: { wkid: 4326 } },
       },
-      geometry: {
-        x: 151.2093,
-        y: -33.8688,
-        spatialReference: {
-          wkid: 4326,
-        },
+      expectedCoords: [142.04, -34.09],
+      expectedCRS: 'EPSG:7844',
+    },
+    {
+      name: 'DARETON POST OFFICE',
+      input: {
+        attributes: { generalname: 'DARETON POST OFFICE', category: 'Government', objectid: 2 },
+        geometry: { x: 142.0406, y: -34.0942, spatialReference: { wkid: 4326 } },
       },
-    };
+      expectedCoords: [142.04, -34.09],
+      expectedCRS: 'EPSG:7844',
+    },
+  ];
 
-    transformer.on('data', (transformedFeature) => {
-      expect(transformedFeature.geometry).toMatch(/^POINT\(/);
-      expect(transformedFeature.attributes.name).toBe('Test Feature');
-      expect(transformedFeature.metadata.source_url).toBe('https://test.example.com/service');
-      expect(transformedFeature.metadata.original_crs).toBe('EPSG:4326');
-      done();
-    });
+  it.each(testFeatures)('should transform $name to GDA2020 GeoJSON format', 
+    ({ input, expectedCoords, expectedCRS }, done) => {
+      transformer.on('data', (transformed) => {
+        const geoJson = JSON.parse(transformed.geometry);
+        
+        expect(geoJson.type).toBe('Point');
+        expect(geoJson.coordinates[0]).toBeCloseTo(expectedCoords[0]!, 1);
+        expect(geoJson.coordinates[1]).toBeCloseTo(expectedCoords[1]!, 1);
+        expect(transformed.metadata.original_crs).toBe('EPSG:4326');
+        expect(transformed.metadata.transformed_crs).toBe(expectedCRS);
+        expect(transformed.attributes.generalname).toBe(input.attributes.generalname);
+        done();
+      });
 
-    transformer.write(mockFeature);
-    transformer.end();
-  });
+      transformer.write(input as ESRIFeature);
+      transformer.end();
+    }
+  );
 
-  it('should handle null and undefined attribute values', (done) => {
-    const mockFeature: ESRIFeature = {
-      attributes: {
-        name: null,
-        description: undefined,
-        emptyString: '',
-        validValue: 'test',
-      },
-      geometry: {
-        x: 151.0,
-        y: -33.0,
-        spatialReference: {
-          wkid: 4326,
-        },
-      },
-    };
+  const sanitizationCases = [
+    { input: null, expected: null, name: 'null values' },
+    { input: undefined, expected: null, name: 'undefined values' },
+    { input: '', expected: null, name: 'empty strings' },
+    { input: '  ', expected: null, name: 'whitespace-only strings' },
+    { input: ' test ', expected: 'test', name: 'trimmed strings' },
+    { input: 42, expected: 42, name: 'numbers' },
+    { input: true, expected: true, name: 'booleans' },
+    { input: { obj: 'val' }, expected: '[object Object]', name: 'objects as strings' },
+  ] as const;
 
-    transformer.on('data', (transformedFeature) => {
-      expect(transformedFeature.attributes.name).toBeNull();
-      expect(transformedFeature.attributes.description).toBeNull();
-      expect(transformedFeature.attributes.emptyString).toBeNull();
-      expect(transformedFeature.attributes.validValue).toBe('test');
-      done();
-    });
+  it.each(sanitizationCases)('should sanitize $name correctly', 
+    ({ input, expected }, done) => {
+      const mockFeature: ESRIFeature = {
+        attributes: { testField: input },
+        geometry: { x: 151.0, y: -33.0, spatialReference: { wkid: 4326 } },
+      };
 
-    transformer.write(mockFeature);
-    transformer.end();
-  });
+      transformer.on('data', (transformed) => {
+        expect(transformed.attributes.testField).toEqual(expected);
+        done();
+      });
+
+      transformer.write(mockFeature);
+      transformer.end();
+    }
+  );
 
   it('should provide transformation statistics', () => {
     const stats = transformer.getStats();
-    expect(stats).toHaveProperty('transformedCount');
-    expect(typeof stats.transformedCount).toBe('number');
+    expect(stats).toEqual({ transformedCount: 0 });
+  });
+
+  it('should handle reprojection failures gracefully', (done) => {
+    // Test with invalid coordinates that might cause proj4 to fail
+    const mockFeature: ESRIFeature = {
+      attributes: { generalname: 'TEST LOCATION' },
+      geometry: { x: 999999, y: 999999, spatialReference: { wkid: 4326 } },
+    };
+
+    transformer.on('data', (transformed) => {
+      const geoJson = JSON.parse(transformed.geometry);
+      // Should fallback to original coordinates if reprojection fails
+      expect(geoJson.coordinates).toEqual([999999, 999999]);
+      done();
+    });
+
+    transformer.write(mockFeature);
+    transformer.end();
   });
 });

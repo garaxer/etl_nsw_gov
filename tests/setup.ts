@@ -1,4 +1,4 @@
-import { logger } from '../src/utils/logger.js';
+import { logger } from '../src/utils/logger';
 
 // Mock logger during tests to reduce noise
 logger.transports.forEach(transport => {

@@ -1,232 +1,158 @@
 import express from 'express';
-import { ETLPipeline } from '../etl/pipeline.js';
-import { logger } from '../utils/logger.js';
-import { Pool } from 'pg';
-import { appConfig } from '../config/index.js';
+import { ETLPipeline } from '../etl/pipeline';
+import { logger } from '../utils/logger';
+import { fetchJsonWithRetry } from '../utils/fetch';
+import { ESRIUrlBuilder } from '../utils/url-builder';
+import { PostgresClient } from '../clients/postgres';
+import { appConfig } from '../config/index';
 
 const app = express();
-const port = process.env.PORT || 3000;
+const port = process.env.PORT ?? 3000;
 
-// Global pipeline instance
 let currentPipeline: ETLPipeline | null = null;
 let isRunning = false;
-
-// Database pool for API queries
-const dbPool = new Pool(appConfig.database);
+const dbClient = new PostgresClient(appConfig.database);
 
 app.use(express.json());
 
-/**
- * Health check endpoint
- */
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-  });
-});
-
-/**
- * Get pipeline status
- */
-app.get('/api/pipeline/status', (req, res) => {
-  if (currentPipeline) {
-    res.json(currentPipeline.getStatus());
-  } else {
+const endpoints = {
+  health: (req: express.Request, res: express.Response) => {
     res.json({
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      uptime: process.uptime(),
+    });
+  },
+
+  pipelineStatus: (req: express.Request, res: express.Response) => {
+    res.json(currentPipeline?.getStatus() ?? {
       status: 'idle',
       featuresProcessed: 0,
       errors: [],
     });
-  }
-});
+  },
 
-/**
- * Start ETL pipeline
- */
-app.post('/api/pipeline/start', async (req, res): Promise<void> => {
-  if (isRunning) {
-    res.status(409).json({
-      error: 'Pipeline is already running',
-      status: currentPipeline?.getStatus(),
-    });
-    return;
-  }
-
-  try {
-    isRunning = true;
-    currentPipeline = new ETLPipeline();
-
-    // Run pipeline asynchronously
-    currentPipeline.execute()
-      .then(() => {
-        logger.info('Pipeline completed via API');
-        isRunning = false;
-      })
-      .catch((error) => {
-        logger.error('Pipeline failed via API:', error);
-        isRunning = false;
+  pipelineStart: async (req: express.Request, res: express.Response): Promise<void> => {
+    if (isRunning) {
+      res.status(409).json({
+        error: 'Pipeline already running',
+        status: currentPipeline?.getStatus(),
       });
-
-    res.json({
-      message: 'Pipeline started successfully',
-      status: currentPipeline.getStatus(),
-    });
-  } catch (error) {
-    isRunning = false;
-    logger.error('Failed to start pipeline:', error);
-    res.status(500).json({
-      error: 'Failed to start pipeline',
-      details: error instanceof Error ? error.message : 'Unknown error',
-    });
-  }
-});
-
-/**
- * Get feature count from database
- */
-app.get('/api/data/count', async (req, res) => {
-  try {
-    const client = await dbPool.connect();
-    try {
-      const result = await client.query('SELECT COUNT(*) as count FROM nsw_features_of_interest');
-      res.json({
-        count: parseInt(result.rows[0]?.count || '0', 10),
-        timestamp: new Date().toISOString(),
-      });
-    } finally {
-      client.release();
+      return;
     }
-  } catch (error) {
-    logger.error('Database count query failed:', error);
-    res.status(500).json({
-      error: 'Database query failed',
-      details: error instanceof Error ? error.message : 'Unknown error',
-    });
-  }
-});
-
-/**
- * Get sample data from database
- */
-app.get('/api/data/sample', async (req, res) => {
-  try {
-    const limit = Math.min(parseInt(req.query.limit as string) || 10, 100);
-    const client = await dbPool.connect();
 
     try {
-      const result = await client.query(`
-        SELECT 
-          id,
-          ST_AsText(geometry) as geometry_wkt,
-          ST_X(geometry) as longitude,
-          ST_Y(geometry) as latitude,
-          attributes,
-          source_url,
-          ingestion_timestamp,
-          original_crs,
-          transformed_crs
-        FROM nsw_features_of_interest 
-        ORDER BY id 
-        LIMIT $1
-      `, [limit]);
+      isRunning = true;
+      currentPipeline = new ETLPipeline();
+      
+      currentPipeline.execute()
+        .then(() => { isRunning = false; })
+        .catch(() => { isRunning = false; });
 
       res.json({
-        features: result.rows,
-        count: result.rows.length,
-        timestamp: new Date().toISOString(),
+        message: 'Pipeline started',
+        status: currentPipeline.getStatus(),
       });
-    } finally {
-      client.release();
+    } catch (error) {
+      isRunning = false;
+      res.status(500).json({
+        error: 'Failed to start pipeline',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
     }
-  } catch (error) {
-    logger.error('Database sample query failed:', error);
-    res.status(500).json({
-      error: 'Database query failed',
-      details: error instanceof Error ? error.message : 'Unknown error',
-    });
-  }
-});
+  },
 
-/**
- * Get geospatial bounds of loaded data
- */
-app.get('/api/data/bounds', async (req, res) => {
-  try {
-    const client = await dbPool.connect();
+  dataCount: async (req: express.Request, res: express.Response): Promise<void> => {
     try {
-      const result = await client.query(`
-        SELECT 
-          ST_XMin(ST_Extent(geometry)) as min_lon,
-          ST_YMin(ST_Extent(geometry)) as min_lat,
-          ST_XMax(ST_Extent(geometry)) as max_lon,
-          ST_YMax(ST_Extent(geometry)) as max_lat,
-          COUNT(*) as feature_count
-        FROM nsw_features_of_interest
-      `);
+      const count = await dbClient.getCount();
+      res.json({ count, timestamp: new Date().toISOString() });
+    } catch (error) {
+      res.status(500).json({
+        error: 'Database query failed',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  },
 
-      const row = result.rows[0];
+  connectivity: async (req: express.Request, res: express.Response): Promise<void> => {
+    try {
+      const urlBuilder = new ESRIUrlBuilder(appConfig.source.url);
+      const data = await fetchJsonWithRetry(urlBuilder.buildServiceInfoUrl(), {}, 1, 1000, 10000);
+
       res.json({
-        bounds: {
-          minLon: parseFloat(row?.min_lon || '0'),
-          minLat: parseFloat(row?.min_lat || '0'),
-          maxLon: parseFloat(row?.max_lon || '0'),
-          maxLat: parseFloat(row?.max_lat || '0'),
-        },
-        featureCount: parseInt(row?.feature_count || '0', 10),
+        status: 'connected',
+        serviceName: data.name ?? 'Unknown',
+        geometryType: data.geometryType ?? 'Unknown',
+        spatialReference: data.spatialReference ?? 'Unknown',
         timestamp: new Date().toISOString(),
       });
-    } finally {
-      client.release();
+    } catch (error) {
+      res.status(500).json({
+        status: 'failed',
+        error: error instanceof Error ? error.message : 'Unknown error',
+        timestamp: new Date().toISOString(),
+      });
     }
-  } catch (error) {
-    logger.error('Database bounds query failed:', error);
-    res.status(500).json({
-      error: 'Database query failed',
-      details: error instanceof Error ? error.message : 'Unknown error',
-    });
-  }
-});
+  },
 
-/**
- * Test ESRI service connectivity
- */
-app.get('/api/test/connectivity', async (req, res) => {
-  try {
-    const response = await fetch(`${appConfig.source.url}?f=json`, {
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        'User-Agent': 'NSW-Geospatial-ETL/1.0.0',
-      },
-    });
+  sampleQueries: async (req: express.Request, res: express.Response): Promise<void> => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 10, 100);
+      const client = await dbClient.getClient();
+      
+      try {
+        const result = await client.query(`
+          SELECT 
+            id,
+            ST_AsGeoJSON(geometry) as geometry_geojson,
+            ST_X(geometry) as longitude,
+            ST_Y(geometry) as latitude,
+            attributes,
+            source_url,
+            ingestion_timestamp,
+            original_crs,
+            transformed_crs
+          FROM nsw_features_of_interest 
+          ORDER BY id 
+          LIMIT $1
+        `, [limit]);
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        res.json({
+          features: result.rows.map(row => ({
+            ...row,
+            geometry_geojson: JSON.parse(row.geometry_geojson || '{}'),
+          })),
+          examples: {
+            "Get features by category": "SELECT * FROM nsw_features_of_interest WHERE attributes->>'category' = 'Religious'",
+            "Find features within bounding box": "SELECT attributes->>'generalname', ST_AsText(geometry) FROM nsw_features_of_interest WHERE ST_Within(geometry, ST_MakeEnvelope(150.5, -34.0, 151.5, -33.0, 4326))",
+            "Features within 1km of Sydney Opera House": "SELECT attributes->>'generalname', ST_Distance(geometry, ST_Point(151.2153, -33.8568)::geography) as distance_m FROM nsw_features_of_interest WHERE ST_DWithin(geometry, ST_Point(151.2153, -33.8568)::geography, 1000) ORDER BY distance_m",
+            "Count by category": "SELECT attributes->>'category' as category, COUNT(*) FROM nsw_features_of_interest GROUP BY attributes->>'category' ORDER BY COUNT(*) DESC",
+            "GeoJSON export": "SELECT jsonb_build_object('type', 'FeatureCollection', 'features', jsonb_agg(jsonb_build_object('type', 'Feature', 'geometry', ST_AsGeoJSON(geometry)::jsonb, 'properties', attributes))) FROM nsw_features_of_interest LIMIT 100"
+          },
+          count: result.rows.length,
+          timestamp: new Date().toISOString(),
+        });
+      } finally {
+        client.release();
+      }
+    } catch (error) {
+      res.status(500).json({
+        error: 'Database query failed',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
     }
+  },
+};
 
-    const data = await response.json() as any;
+// Routes
+app.get('/health', endpoints.health);
+app.get('/api/pipeline/status', endpoints.pipelineStatus);
+app.post('/api/pipeline/start', endpoints.pipelineStart);
+app.get('/api/data/count', endpoints.dataCount);
+app.get('/api/test/connectivity', endpoints.connectivity);
+app.get('/api/sample/queries', endpoints.sampleQueries);
 
-    res.json({
-      status: 'connected',
-      serviceName: data.name || 'Unknown',
-      geometryType: data.geometryType || 'Unknown',
-      spatialReference: data.spatialReference || 'Unknown',
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error) {
-    logger.error('ESRI service connectivity test failed:', error);
-    res.status(500).json({
-      status: 'failed',
-      error: error instanceof Error ? error.message : 'Unknown error',
-      timestamp: new Date().toISOString(),
-    });
-  }
-});
-
-/**
- * Error handling middleware
- */
+// Error handling
 app.use((error: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
   logger.error('Express error:', error);
   res.status(500).json({
@@ -235,13 +161,11 @@ app.use((error: Error, req: express.Request, res: express.Response, next: expres
   });
 });
 
-/**
- * Start the server
- */
-app.listen(port, () => {
-  logger.info(`ETL API server running on port ${port}`);
-  logger.info(`Health check: http://localhost:${port}/health`);
-  logger.info(`Pipeline status: http://localhost:${port}/api/pipeline/status`);
-});
+// Only start server if not in test environment
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(port, () => {
+    logger.info(`ETL API server running on port ${port}`);
+  });
+}
 
 export default app;

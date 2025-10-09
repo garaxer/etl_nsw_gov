@@ -1,41 +1,31 @@
-import config from 'config';
-import { ETLConfigSchema, type ETLConfig } from '../types/index.js';
-import { logger } from '../utils/logger.js';
+import 'dotenv/config';
+import type { ETLConfig } from '../types/index';
+import { CRS, BATCH, RETRY } from '../constants/index';
 
 /**
- * Load and validate application configuration
+ * Application configuration with environment variable overrides
  */
-function loadConfig(): ETLConfig {
-  const rawConfig = {
-    source: {
-      url: process.env.ESRI_SERVICE_URL || config.get('source.url'),
-      batchSize: parseInt(process.env.BATCH_SIZE || config.get('source.batchSize'), 10),
-      maxRetries: parseInt(process.env.MAX_RETRIES || config.get('source.maxRetries'), 10),
-      retryDelay: parseInt(process.env.RETRY_DELAY || config.get('source.retryDelay'), 10),
+export const appConfig: ETLConfig = {
+  source: {
+    url: process.env.ESRI_SERVICE_URL ?? 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3',
+    batchSize: parseInt(process.env.BATCH_SIZE ?? BATCH.DEFAULT_SIZE.toString(), 10),
+    maxRetries: parseInt(process.env.MAX_RETRIES ?? RETRY.MAX_ATTEMPTS.toString(), 10),
+    retryDelay: parseInt(process.env.RETRY_DELAY ?? RETRY.DEFAULT_DELAY.toString(), 10),
+  },
+  transform: {
+    targetCRS: process.env.TARGET_CRS ?? CRS.GDA2020,
+    sourceCRS: process.env.SOURCE_CRS ?? CRS.WGS84,
+  },
+  database: {
+    host: process.env.DB_HOST ?? 'localhost',
+    port: parseInt(process.env.DB_PORT ?? '5432', 10),
+    database: process.env.DB_NAME ?? 'geospatial_etl',
+    username: process.env.DB_USER ?? 'postgres',
+    password: process.env.DB_PASSWORD ?? 'password',
+    ssl: process.env.DB_SSL === 'true',
+    pool: {
+      min: 2,
+      max: 10,
     },
-    transform: {
-      targetCRS: process.env.TARGET_CRS || config.get('transform.targetCRS'),
-      sourceCRS: process.env.SOURCE_CRS || config.get('transform.sourceCRS'),
-    },
-    database: {
-      host: process.env.DB_HOST || config.get('database.host'),
-      port: parseInt(process.env.DB_PORT || config.get('database.port'), 10),
-      database: process.env.DB_NAME || config.get('database.database'),
-      username: process.env.DB_USER || config.get('database.username'),
-      password: process.env.DB_PASSWORD || config.get('database.password'),
-      ssl: process.env.DB_SSL === 'true' || config.get('database.ssl'),
-      pool: config.get('database.pool'),
-    },
-  };
-
-  try {
-    const validatedConfig = ETLConfigSchema.parse(rawConfig);
-    logger.info('Configuration loaded and validated successfully');
-    return validatedConfig;
-  } catch (error) {
-    logger.error('Configuration validation failed:', error);
-    throw new Error('Invalid configuration');
-  }
-}
-
-export const appConfig = loadConfig();
+  },
+};

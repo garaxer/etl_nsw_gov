@@ -1,0 +1,39 @@
+{
+  "objectIdFieldName": "objectid",
+  "globalIdFieldName": "",
+  "geometryType": "esriGeometryPoint",
+  "spatialReference": {
+    "wkid": 102100,
+    "latestWkid": 3857
+  },
+  "hasZ": false,
+  "fields": [
+    {
+      "name": "generalname",
+      "alias": "generalname",
+      "type": "esriFieldTypeString",
+      "length": 100
+    }
+  ],
+  "features": [
+    {
+      "attributes": {
+        "generalname": "ST MARIA GORETTI CHURCH"
+      },
+      "geometry": {
+        "x": 15812247.4433,
+        "y": -4041116.6042
+      }
+    },
+    {
+      "attributes": {
+        "generalname": "DARETON POST OFFICE"
+      },
+      "geometry": {
+        "x": 15812104.6178,
+        "y": -4041641.6772
+      }
+    }
+  ],
+  "exceededTransferLimit": true
+}

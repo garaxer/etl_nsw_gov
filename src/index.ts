@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import { logger } from './utils/logger.js';
-import { runETLPipeline } from './etl/pipeline.js';
+import 'dotenv/config';
+import { logger } from './utils/logger';
+import { runETLPipeline } from './etl/pipeline';
 
 /**
  * Main application entry point
@@ -19,7 +20,7 @@ async function main() {
       break;
     case 'api':
       logger.info('Starting API server...');
-      await import('./api/server.js');
+      await import('./api/server');
       break;
     default:
       console.log(`
