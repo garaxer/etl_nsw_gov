@@ -323,7 +323,6 @@ class NSWGeospatialETL:
                     self.config["REQUESTED_CRS"],
                     self.config["TARGET_CRS"],
                     batch_id,
-                    "SUCCESS",
                 )
 
                 transformed_features.append(transformed_row)
@@ -355,11 +354,11 @@ class NSWGeospatialETL:
             alternativelabel, buildingcomplextype, relevance, startdate,
             enddate, lastupdate, msoid, centroidid, shapeuuid, changetype,
             processstate, urbanity, geometry, source_url, ingestion_timestamp,
-            original_crs, target_crs, extraction_batch_id, processing_status
+            original_crs, target_crs, extraction_batch_id
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            ST_GeomFromText(%s, %s), %s, %s, %s, %s, %s, %s
+            ST_GeomFromText(%s, %s), %s, %s, %s, %s, %s
         )
         """
 
@@ -379,7 +378,7 @@ class NSWGeospatialETL:
         except Exception as e:
             logger.error(f"Failed to load batch: {e}")
             logger.error(f"Feature tuple length: {len(features[0]) if features else 'No features'}")
-            logger.error(f"Expected parameters: 35")  # 27 attrs + geometry + srid + 6 metadata fields
+            logger.error(f"Expected parameters: 34")  # 27 attrs + geometry + srid + 6 metadata fields
             raise
 
     def stream_process_features(self) -> Dict[str, int]:

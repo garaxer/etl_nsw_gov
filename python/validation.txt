@@ -1,0 +1,13 @@
+2025-10-09 20:47:37,732 - INFO - Processing batch 77 (offset: 76000)
+2025-10-09 20:47:39,002 - INFO - Extracted 620 features (offset: 76000)
+2025-10-09 20:47:39,009 - INFO - Transformed 620 features in batch 77
+2025-10-09 20:47:40,007 - INFO - Batch 77 complete: 620 loaded, 0 failed. Total progress: 76620/76620
+2025-10-09 20:47:40,364 - INFO - Validation results logged: SUCCESS
+2025-10-09 20:47:40,365 - INFO - ETL Pipeline completed in 168.34 seconds
+2025-10-09 20:47:40,365 - INFO - Results: {'source_total': 76620, 'loaded': 76620, 'failed': 0}
+2025-10-09 20:47:40,365 - INFO - Data validation successful: All features loaded
+2025-10-09 20:47:40,366 - INFO - === ETL PIPELINE COMPLETED ===
+2025-10-09 20:47:40,366 - INFO - Source features: 76620
+2025-10-09 20:47:40,366 - INFO - Loaded features: 76620
+2025-10-09 20:47:40,366 - INFO - Failed features: 0
+2025-10-09 20:47:40,366 - INFO - Success rate: 100.00%
