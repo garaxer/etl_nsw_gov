@@ -18,6 +18,8 @@ export class ETLPipeline {
     errors: [],
   };
 
+  constructor(private maxBatches?: number) {}
+
   async execute(): Promise<void> {
     const timer = new Timer('ETL Pipeline');
     
@@ -25,10 +27,13 @@ export class ETLPipeline {
       this.updateStatus({ status: 'running', startTime: new Date() });
       
       const [extractor, transformer, loader] = [
-        new ESRIExtractor(),
+        new ESRIExtractor(this.maxBatches),
         new GeospatialTransformer(),
         new PostGISLoader(),
       ];
+
+      // Connect extractor and transformer for spatial reference communication
+      extractor.setTransformer(transformer);
 
       this.setupProgressMonitoring(extractor, transformer, loader);
       await pipelineAsync(extractor, transformer, loader);
@@ -97,8 +102,8 @@ export class ETLPipeline {
   }
 }
 
-export async function runETLPipeline(): Promise<void> {
-  await new ETLPipeline().execute();
+export async function runETLPipeline(maxBatches?: number): Promise<void> {
+  await new ETLPipeline(maxBatches).execute();
 }
 
 // Execute if called directly

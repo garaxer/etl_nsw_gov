@@ -24,22 +24,23 @@ import { CRS } from '../constants/index';
  * ```
  */
 export class GeospatialTransformer extends Transform {
-  private readonly sourceCRS: string;
   private readonly targetCRS: string;
+  private readonly requestedCRS: string;
   private readonly sourceUrl: string;
   private transformedCount = 0;
+  private responseSpatialReference?: { wkid: number; latestWkid?: number };
 
   /**
    * Creates a new GeospatialTransformer instance
    * 
    * Initializes coordinate reference systems and projection definitions.
-   * Uses configuration from appConfig for source/target CRS settings.
+   * Uses configuration from appConfig for target CRS settings.
    */
   constructor() {
     super({ objectMode: true });
     const { transform, source } = appConfig;
-    this.sourceCRS = transform.sourceCRS ?? CRS.WGS84;
-    this.targetCRS = transform.targetCRS;
+    this.targetCRS = transform.targetCRS; // Always GDA2020
+    this.requestedCRS = transform.requestedCRS || transform.targetCRS; // What we request from the endpoint
     this.sourceUrl = source.url;
     this.initProjections();
   }
@@ -61,7 +62,17 @@ export class GeospatialTransformer extends Transform {
     };
 
     Object.entries(projDefs).forEach(([crs, def]) => proj4.defs(crs, def));
-    logger.info(`Projection: ${this.sourceCRS} -> ${this.targetCRS}`);
+    logger.info(`Transformer: requesting ${this.requestedCRS}, target ${this.targetCRS}`);
+  }
+
+  /**
+   * Set the spatial reference that came back from the ESRI response
+   * This should be called by the extractor after receiving the first batch
+   */
+  setResponseSpatialReference(spatialReference: { wkid: number; latestWkid?: number }): void {
+    this.responseSpatialReference = spatialReference;
+    const actualCRS = this.wkidToCRS(spatialReference.latestWkid || spatialReference.wkid);
+    logger.info(`Response spatial reference: WKID ${spatialReference.wkid} (${actualCRS})`);
   }
 
   /**
@@ -100,9 +111,14 @@ export class GeospatialTransformer extends Transform {
    * @private
    */
   private transformFeature({ geometry, attributes }: ESRIFeature): TransformedFeature {
-    const coords = this.reprojectIfNeeded([geometry.x, geometry.y]);
+    // Determine the actual CRS from the response spatial reference
+    const actualCRS = this.responseSpatialReference 
+      ? this.wkidToCRS(this.responseSpatialReference.latestWkid || this.responseSpatialReference.wkid)
+      : this.requestedCRS; // Fallback to what we requested
     
-    // Create GeoJSON Point geometry instead of WKT
+    const coords = this.reprojectIfNeeded([geometry.x, geometry.y], actualCRS);
+    
+    // Create GeoJSON Point geometry
     const geoJsonGeometry = {
       type: 'Point' as const,
       coordinates: coords,
@@ -114,10 +130,31 @@ export class GeospatialTransformer extends Transform {
       metadata: {
         source_url: this.sourceUrl,
         ingestion_timestamp: new Date(),
-        original_crs: this.sourceCRS,
-        transformed_crs: this.sourceCRS !== this.targetCRS ? this.targetCRS : undefined,
+        original_crs: actualCRS,
+        transformed_crs: actualCRS !== this.targetCRS ? this.targetCRS : undefined,
       },
     };
+  }
+
+  /**
+   * Convert ESRI WKID to our CRS constants
+   * 
+   * @param wkid - WKID from ESRI spatial reference
+   * @returns Detected CRS as a string
+   * 
+   * @private
+   */
+  private wkidToCRS(wkid: number): string {
+    switch (wkid) {
+      case 4326: return CRS.WGS84;
+      case 7844: return CRS.GDA2020;
+      case 3857:
+      case 102100:
+      case 102113: return CRS.WEB_MERCATOR;
+      default:
+        logger.warn(`Unknown WKID ${wkid}, assuming WGS84`);
+        return CRS.WGS84;
+    }
   }
 
   /**
@@ -127,23 +164,27 @@ export class GeospatialTransformer extends Transform {
    * coordinates if reprojection fails (with warning logged).
    * 
    * @param coords - Input coordinates as [x, y] (longitude, latitude)
+   * @param sourceCRS - Detected source CRS
    * @returns Reprojected coordinates or original if transformation fails
    * 
    * @example
    * ```typescript
    * // Transform from WGS84 to GDA2020
-   * const gda2020Coords = this.reprojectIfNeeded([151.2093, -33.8688]);
+   * const gda2020Coords = this.reprojectIfNeeded([151.2093, -33.8688], CRS.WGS84);
    * ```
    * 
    * @private
    */
-  private reprojectIfNeeded(coords: [number, number]): [number, number] {
-    if (this.sourceCRS === this.targetCRS) return coords;
+  private reprojectIfNeeded(coords: [number, number], sourceCRS: string): [number, number] {
+    if (sourceCRS === this.targetCRS) {
+      return coords;
+    }
     
     try {
-      return proj4(this.sourceCRS, this.targetCRS, coords);
+      const reprojected = proj4(sourceCRS, this.targetCRS, coords);
+      return reprojected;
     } catch (error) {
-      logger.warn(`Reprojection failed for ${coords}:`, error);
+      logger.warn(`Reprojection failed for ${coords} (${sourceCRS} -> ${this.targetCRS}):`, error);
       return coords;
     }
   }

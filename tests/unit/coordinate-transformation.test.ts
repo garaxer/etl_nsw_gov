@@ -6,7 +6,7 @@ import * as gda2020Response from '../examples/response-7844.json';
 
 jest.mock('../../src/config/index', () => ({
   appConfig: {
-    transform: { sourceCRS: 'EPSG:3857', targetCRS: 'EPSG:7844' },
+    transform: { targetCRS: 'EPSG:7844', requestedCRS: 'EPSG:3857' },
     source: { url: 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3' },
   },
 }));
@@ -19,10 +19,13 @@ describe('Coordinate Transformation', () => {
   it('should transform Web Mercator to GDA2020', (done) => {
     const webMercatorFeature: ESRIFeature = {
       attributes: { generalname: 'ST MARIA GORETTI CHURCH' },
-      geometry: { x: 15812247.4433, y: -4041116.6042, spatialReference: { wkid: 102100 } },
+      geometry: { x: 15812247.4433, y: -4041116.6042 },
     };
 
     const expectedGDA2020 = gda2020Response.features[0]?.geometry;
+
+    // Simulate the extractor setting the response spatial reference
+    transformer.setResponseSpatialReference({ wkid: 102100, latestWkid: 3857 });
 
     transformer.on('data', (transformed) => {
       const geoJson = JSON.parse(transformed.geometry);

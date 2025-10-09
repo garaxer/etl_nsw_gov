@@ -14,7 +14,7 @@ export const appConfig: ETLConfig = {
   },
   transform: {
     targetCRS: process.env.TARGET_CRS ?? CRS.GDA2020,
-    sourceCRS: process.env.SOURCE_CRS ?? CRS.WGS84,
+    requestedCRS: process.env.REQUESTED_CRS ?? CRS.GDA2020, // What we request from nsw
   },
   database: {
     host: process.env.DB_HOST ?? 'localhost',

@@ -6,10 +6,6 @@ import { z } from 'zod';
 export const ESRIGeometrySchema = z.object({
   x: z.number(),
   y: z.number(),
-  spatialReference: z.object({
-    wkid: z.number(),
-    latestWkid: z.number().optional(),
-  }),
 });
 
 export const ESRIFeatureSchema = z.object({
@@ -68,7 +64,7 @@ export const ETLConfigSchema = z.object({
   }),
   transform: z.object({
     targetCRS: z.string(),
-    sourceCRS: z.string().optional(),
+    requestedCRS: z.string(),
   }),
   database: DatabaseConfigSchema,
 });

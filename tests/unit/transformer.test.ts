@@ -4,13 +4,8 @@ import type { ESRIFeature } from '../../src/types/index';
 // Mock the config for GDA2020 transformation
 jest.mock('../../src/config/index', () => ({
   appConfig: {
-    transform: {
-      sourceCRS: 'EPSG:4326',
-      targetCRS: 'EPSG:7844', // GDA2020
-    },
-    source: {
-      url: 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3',
-    },
+    transform: { targetCRS: 'EPSG:7844', requestedCRS: 'EPSG:4326' },
+    source: { url: 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3' },
   },
 }));
 
@@ -30,7 +25,7 @@ describe('GeospatialTransformer', () => {
       name: 'ST MARIA GORETTI CHURCH',
       input: {
         attributes: { generalname: 'ST MARIA GORETTI CHURCH', category: 'Religious', objectid: 1 },
-        geometry: { x: 142.04063906260185, y: -34.094207743369019, spatialReference: { wkid: 4326 } },
+        geometry: { x: 142.04063906260185, y: -34.094207743369019 },
       },
       expectedCoords: [142.04, -34.09],
       expectedCRS: 'EPSG:7844',
@@ -39,7 +34,7 @@ describe('GeospatialTransformer', () => {
       name: 'DARETON POST OFFICE',
       input: {
         attributes: { generalname: 'DARETON POST OFFICE', category: 'Government', objectid: 2 },
-        geometry: { x: 142.0406, y: -34.0942, spatialReference: { wkid: 4326 } },
+        geometry: { x: 142.0406, y: -34.0942 },
       },
       expectedCoords: [142.04, -34.09],
       expectedCRS: 'EPSG:7844',
@@ -48,6 +43,9 @@ describe('GeospatialTransformer', () => {
 
   it.each(testFeatures)('should transform $name to GDA2020 GeoJSON format', 
     ({ input, expectedCoords, expectedCRS }, done) => {
+      // Set spatial reference before transforming
+      transformer.setResponseSpatialReference({ wkid: 4326 });
+      
       transformer.on('data', (transformed) => {
         const geoJson = JSON.parse(transformed.geometry);
         
@@ -80,8 +78,10 @@ describe('GeospatialTransformer', () => {
     ({ input, expected }, done) => {
       const mockFeature: ESRIFeature = {
         attributes: { testField: input },
-        geometry: { x: 151.0, y: -33.0, spatialReference: { wkid: 4326 } },
+        geometry: { x: 151.0, y: -33.0 },
       };
+
+      transformer.setResponseSpatialReference({ wkid: 4326 });
 
       transformer.on('data', (transformed) => {
         expect(transformed.attributes.testField).toEqual(expected);
@@ -102,8 +102,10 @@ describe('GeospatialTransformer', () => {
     // Test with invalid coordinates that might cause proj4 to fail
     const mockFeature: ESRIFeature = {
       attributes: { generalname: 'TEST LOCATION' },
-      geometry: { x: 999999, y: 999999, spatialReference: { wkid: 4326 } },
+      geometry: { x: 999999, y: 999999 },
     };
+
+    transformer.setResponseSpatialReference({ wkid: 4326 });
 
     transformer.on('data', (transformed) => {
       const geoJson = JSON.parse(transformed.geometry);
@@ -113,6 +115,29 @@ describe('GeospatialTransformer', () => {
     });
 
     transformer.write(mockFeature);
+    transformer.end();
+  });
+
+  it('should transform coordinates and sanitize attributes', (done) => {
+    const testFeature: ESRIFeature = {
+      attributes: { generalname: 'TEST CHURCH', category: 'Religious', objectid: 1, unwanted: null },
+      geometry: { x: 142.04, y: -34.09 },
+    };
+
+    // Simulate the extractor setting the response spatial reference
+    transformer.setResponseSpatialReference({ wkid: 4326 });
+
+    transformer.on('data', (result) => {
+      const geom = JSON.parse(result.geometry);
+      expect(geom.type).toBe('Point');
+      expect(geom.coordinates).toHaveLength(2);
+      expect(result.attributes.generalname).toBe('TEST CHURCH');
+      expect(result.attributes.unwanted).toBeNull();
+      expect(result.metadata.transformed_crs).toBe('EPSG:7844');
+      done();
+    });
+
+    transformer.write(testFeature);
     transformer.end();
   });
 });
