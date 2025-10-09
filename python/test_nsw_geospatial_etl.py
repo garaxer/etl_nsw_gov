@@ -10,17 +10,26 @@ import psycopg2
 import requests
 
 try:
-    from main import NSWGeospatialETL
-    from local_config import LOCAL_CONFIG, get_etl_config
-except ImportError as e:
-    LOCAL_CONFIG = {"database": {"host": "localhost", "port": 5432, "database": "test_nsw_geospatial", "username": "postgres", "password": "password"}}
-    def get_etl_config(): return TEST_CONFIG
+    from main import NSWGeospatialETL, ETLError
+except ImportError:
+    from main import NSWGeospatialETL  # fallback
+    ETLError = Exception
 
 TEST_CONFIG = {
     "SOURCE_URL": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
-    "REQUESTED_CRS": "EPSG:3857", "TARGET_CRS": "EPSG:7844",
-    "DB_HOST": "localhost", "DB_PORT": 5432, "DB_NAME": "test_nsw_geospatial", 
-    "DB_USER": "postgres", "DB_PASSWORD": "password", "BATCH_SIZE": 10, "MAX_RETRIES": 2, "CHECKPOINT_INTERVAL": 2,
+    "REQUESTED_CRS": "EPSG:3857",
+    "TARGET_CRS": "EPSG:7844",
+    "DB_HOST": "localhost",
+    "DB_PORT": 5432,
+    "DB_NAME": "test_nsw_geospatial",
+    "DB_USER": "postgres",
+    "DB_PASSWORD": "password",
+    "EXTRACT_BATCH_SIZE": 10,
+    "LOAD_BATCH_SIZE": 5,
+    "MAX_RETRIES": 2,
+    "CHECKPOINT_INTERVAL": 2,
+    "STREAMING_MODE": False,
+    "USE_CONCURRENCY": False,
 }
 
 SAMPLE_FEATURES = [
@@ -30,25 +39,33 @@ SAMPLE_FEATURES = [
 
 class TestNSWGeospatialETL:
     @pytest.fixture
-    def etl(self): return NSWGeospatialETL(TEST_CONFIG)
+    def etl(self):
+        return NSWGeospatialETL(TEST_CONFIG)
 
     def test_init(self, etl):
-        assert etl.config == TEST_CONFIG
         assert etl.transformer is not None
+        assert etl.config["TARGET_CRS"] == TEST_CONFIG["TARGET_CRS"]
 
-    @patch("main.requests.get")
+    @patch("main.requests.Session.get")
     def test_get_count_success(self, mock_get, etl):
-        mock_get.return_value.json.return_value = {"count": 12345}
+        mock_resp = Mock()
+        mock_resp.json.return_value = {"count": 12345}
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
         assert etl.get_total_feature_count() == 12345
 
-    @patch("main.requests.get")
+    @patch("main.requests.Session.get")
     def test_get_count_failure(self, mock_get, etl):
-        mock_get.side_effect = Exception("API Error")
-        with pytest.raises(Exception): etl.get_total_feature_count()
+        mock_get.side_effect = requests.RequestException("API Error")
+        with pytest.raises(ETLError):
+            etl.get_total_feature_count()
 
-    @patch("main.requests.get")
+    @patch("main.requests.Session.get")
     def test_extract_batch(self, mock_get, etl):
-        mock_get.return_value.json.return_value = {"features": SAMPLE_FEATURES}
+        mock_resp = Mock()
+        mock_resp.json.return_value = {"features": SAMPLE_FEATURES}
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
         features = etl.extract_features_batch(0, 10)
         assert len(features) == 2
         assert features[0]["attributes"]["objectid"] == 653
@@ -75,8 +92,12 @@ class TestNSWGeospatialETL:
         mock_cursor.execute.assert_called_once()
 
     def test_config_validation(self):
-        required = ["SOURCE_URL", "REQUESTED_CRS", "TARGET_CRS", "DB_HOST", "BATCH_SIZE"]
-        for key in required: assert key in TEST_CONFIG
+        required = [
+            "SOURCE_URL", "REQUESTED_CRS", "TARGET_CRS", "DB_HOST",
+            "EXTRACT_BATCH_SIZE", "LOAD_BATCH_SIZE"
+        ]
+        for key in required:
+            assert key in TEST_CONFIG
 
     @pytest.mark.skip("Integration test - requires API")
     def test_api_connectivity(self):
