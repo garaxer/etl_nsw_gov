@@ -199,11 +199,6 @@ uv run main.py --target-crs EPSG:7844 --requested-crs EPSG:3857 --extract-batch-
 uv run main.py --stream --extract-batch-size 500 --load-batch-size 250
 ```
 
-#### Enable Concurrency
-```bash
-uv run main.py --use-concurrency --extract-batch-size 1000
-```
-
 #### Override CRS
 ```bash
 uv run main.py --target-crs EPSG:4326 --requested-crs EPSG:3857

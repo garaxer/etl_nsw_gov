@@ -2,6 +2,7 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
+#   "psycopg2>=2.9.11",
 #   "psycopg2-binary>=2.9.11",
 #   "pyproj>=3.7.2",
 #   "requests>=2.32.5",
@@ -50,20 +51,26 @@ import psycopg2
 from psycopg2.extras import execute_batch
 
 # Configuration - would normally be imported from external file
-CONFIG = {
-    # Source configuration
-    "SOURCE_URL": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
+CONFIG: Dict[str, Any] = {
+    "SOURCE_URL": os.getenv(
+        "SOURCE_URL",
+        "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3",
+    ),
     # Coordinate Reference Systems
-    "REQUESTED_CRS": "EPSG:3857",  # Web Mercator (source system)
-    "TARGET_CRS": "EPSG:7844",  # GDA2020 (target system as per requirements)
+    "REQUESTED_CRS": os.getenv(
+        "REQUESTED_CRS", "EPSG:3857"
+    ),  # Web Mercator (source system)
+    "TARGET_CRS": os.getenv(
+        "TARGET_CRS", "EPSG:7844"
+    ),  # GDA2020 (target system as per requirements)
     # Database configuration
     "DB_HOST": os.getenv(
-        "DB_PASSWORD",
+        "DB_HOST",
         "localhost",
     ),
-    "DB_PORT": 5432,
-    "DB_NAME": "postgres",
-    "DB_USER": "postgres",
+    "DB_PORT": int(os.getenv("DB_PORT", "5432")),
+    "DB_NAME": os.getenv("DB_NAME", "postgres"),
+    "DB_USER": os.getenv("DB_USER", "postgres"),
     "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
     # Processing configuration
     "EXTRACT_BATCH_SIZE": 1000,  # number of records requested per API call
@@ -84,8 +91,6 @@ logger = logging.getLogger(__name__)
 class ETLError(Exception):
     """Custom exception for ETL-specific failures."""
 
-    pass
-
 
 class NSWGeospatialETL:
     """Complete ETL pipeline for NSW Features of Interest."""
@@ -93,13 +98,6 @@ class NSWGeospatialETL:
     def __init__(self, config: Dict[str, Any]):
         """Initialize the ETL pipeline with configuration."""
         self.config = config
-
-        # Initialize coordinate transformer
-        self.transformer = Transformer.from_crs(
-            config["REQUESTED_CRS"], config["TARGET_CRS"], always_xy=True
-        )
-
-        # Database configuration
         self.db_config = {
             "host": config["DB_HOST"],
             "port": config["DB_PORT"],
@@ -107,42 +105,38 @@ class NSWGeospatialETL:
             "user": config["DB_USER"],
             "password": config["DB_PASSWORD"],
         }
-
-        # Initialize session with retry
-        self.session = self._create_retry_session()
-
-        self.detected_source_crs = self.get_source_spatial_reference()
-        logger.info("Using detected source CRS: %s", self.detected_source_crs)
-
-        logger.info("Initialized NSW Geospatial ETL Pipeline")
+        self.transformer = Transformer.from_crs(
+            config["REQUESTED_CRS"], config["TARGET_CRS"], always_xy=True
+        )
+        self.session = self._build_session()
+        self.source_crs = self._detect_source_crs()
         logger.info(
-            "Source CRS: %s -> Target CRS: %s",
-            config["REQUESTED_CRS"],
+            "Initialized ETL: source %s -> target %s",
+            self.source_crs,
             config["TARGET_CRS"],
         )
 
-    def _create_retry_session(self) -> requests.Session:
-        """Create a requests.Session with Retry for network resilience."""
+    def _build_session(self) -> requests.Session:
         session = requests.Session()
-        retries = Retry(
+        retry = Retry(
             total=5,
             backoff_factor=1,
             status_forcelist=[500, 502, 503, 504],
             allowed_methods=["GET", "POST"],
         )
-        adapter = HTTPAdapter(max_retries=retries)
+        adapter = HTTPAdapter(max_retries=retry)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         return session
 
-    def get_source_spatial_reference(self) -> str:
+    def _detect_source_crs(self) -> str:
         """Fetch layer metadata to detect the authoritative source CRS (wkid)."""
         try:
-            resp = self.session.get(
+            response = self.session.get(
                 self.config["SOURCE_URL"], params={"f": "json"}, timeout=30
             )
-            resp.raise_for_status()
-            meta = resp.json()
+            response.raise_for_status()
+            meta = response.json()
             sr = (
                 meta.get("extent", {}).get("spatialReference")
                 or meta.get("spatialReference")
@@ -151,98 +145,14 @@ class NSWGeospatialETL:
             wkid = sr.get("latestWkid") or sr.get("wkid")
             if wkid:
                 detected = f"EPSG:{wkid}"
-                logger.info("Detected source spatial reference: %s", detected)
+                logger.info("Detected source CRS: %s", detected)
                 return detected
         except (requests.RequestException, ValueError) as e:
-            logger.warning(
-                "Could not detect source spatial reference, using configured REQUESTED_CRS: %s",
-                e,
-            )
+            logger.warning("Could not auto-detect source CRS, falling back: %s", e)
         return self.config["REQUESTED_CRS"]
 
-    def validate_counts(self, source_count: int) -> None:
-        """Validate feature counts between source and database."""
-        try:
-            with psycopg2.connect(**self.db_config) as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT COUNT(*) FROM nsw_features;")
-                    loaded_count = cur.fetchone()[0]
-
-                    logger.info(
-                        "Source count: %s, Loaded count: %s", source_count, loaded_count
-                    )
-
-                    if source_count != loaded_count:
-                        logger.warning(
-                            "Discrepancy detected: %s features missing",
-                            source_count - loaded_count,
-                        )
-
-        except (psycopg2.Error, ValueError) as e:
-            logger.error("Validation failed: %s", e)
-
-    def log_null_geometry_percentage(self) -> None:
-        """Log the percentage of features with NULL geometry."""
-        try:
-            with psycopg2.connect(**self.db_config) as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT COUNT(*) FROM nsw_features;")
-                    total_count = cur.fetchone()[0]
-
-                    cur.execute(
-                        "SELECT COUNT(*) FROM nsw_features WHERE geometry IS NULL;"
-                    )
-                    null_count = cur.fetchone()[0]
-
-                    percentage = (
-                        (null_count / total_count) * 100 if total_count > 0 else 0
-                    )
-                    logger.info(
-                        "Percentage of features with NULL geometry: %.2f%%", percentage
-                    )
-        except (psycopg2.Error, ValueError) as e:
-            logger.error("Failed to log NULL geometry percentage: %s", e)
-
-    def extract_features_concurrently(
-        self, total_features: int
-    ) -> List[Dict[str, Any]]:
-        """Extract features using concurrency for improved performance."""
-        batch_size = self.config["EXTRACT_BATCH_SIZE"]
-        offsets = range(0, total_features, batch_size)
-
-        features = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-            future_to_offset = {
-                executor.submit(self.extract_features_batch, offset, batch_size): offset
-                for offset in offsets
-            }
-            for future in concurrent.futures.as_completed(future_to_offset):
-                offset = future_to_offset[future]
-                try:
-                    batch_features = future.result()
-                    features.extend(batch_features)
-                except (requests.RequestException, ValueError) as e:
-                    logger.error("Failed to extract batch at offset %s: %s", offset, e)
-
-        return features
-
-    def create_database_schema(self) -> None:
-        """Create the complete database schema matching the source exactly."""
-        schema_sql = self.create_database_schema_sql()
-
-        try:
-            with psycopg2.connect(**self.db_config) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(schema_sql)
-                    logger.info(
-                        "Created database schema successfully with SRID %s",
-                        self.config["TARGET_CRS"].split(":")[1],
-                    )
-        except (psycopg2.Error, ValueError) as e:
-            logger.error("Failed to create database schema: %s", e)
-            raise
-
-    def create_database_schema_sql(self) -> str:
+    # Schema
+    def create_schema_sql(self) -> str:
         """Generate the SQL for creating the database schema."""
         target_srid = int(self.config["TARGET_CRS"].split(":")[1])
         return f"""
@@ -290,47 +200,49 @@ class NSWGeospatialETL:
         CREATE INDEX idx_nsw_features_ingestion ON nsw_features (ingestion_timestamp);
         """
 
-    def export_schema_to_file(self, file_path: str = "schema.sql") -> None:
-        """Export the database schema to a file."""
+    def create_schema(self) -> None:
+        """Create the complete database schema matching the source exactly."""
+        sql = self.create_schema_sql()
         try:
-            schema_sql = self.create_database_schema_sql()
-            with open(file_path, "w", encoding="utf-8") as schema_file:
-                schema_file.write(schema_sql)
-            logger.info("Database schema exported to %s", file_path)
-        except OSError as e:
-            logger.error("Failed to export schema to file: %s", e)
-
-    def get_total_feature_count(self) -> int:
-        """Get the total count of features from the source."""
-        params = {"where": "1=1", "returnCountOnly": "true", "f": "json"}
-        # e.g. https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&returnCountOnly=true&f=json
-        try:
-            response = self.session.get(
-                f"{self.config['SOURCE_URL']}/query", params=params, timeout=30
+            with psycopg2.connect(**self.db_config) as conn, conn.cursor() as cur:
+                cur.execute(sql)
+            logger.info(
+                "Schema created (target SRID=%s)",
+                self.config["TARGET_CRS"].split(":")[1],
             )
-            response.raise_for_status()
-            data = response.json()
-            count = data.get("count", 0)
-            logger.info("Total features in source: %s", count)
-            return count
-        except (requests.RequestException, ValueError) as e:
-            logger.error("Failed to get feature count: %s", e)
-            raise ETLError("Feature count retrieval failed") from e
+        except (psycopg2.Error, ValueError) as e:
+            logger.error("Failed to create database schema: %s", e)
+            raise
 
-    def extract_features_batch(
-        self, offset: int, batch_size: int
-    ) -> List[Dict[str, Any]]:
+    # Extraction
+    def get_source_count(self) -> int:
+        """Get the total count of features from the source."""
+        try:
+            r = self.session.get(
+                f"{self.config['SOURCE_URL']}/query",
+                params={"where": "1=1", "returnCountOnly": "true", "f": "json"},
+                timeout=30,
+            )
+            # e.g. https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&returnCountOnly=true&f=json
+            r.raise_for_status()
+            data = r.json()
+            c = data.get("count", 0)
+            logger.info("Source feature count: %s", c)
+            return c
+        except (requests.RequestException, ValueError) as e:
+            raise ETLError("Failed to retrieve source count") from e
+
+    def extract_batch(self, offset: int, size: int) -> List[Dict[str, Any]]:
         """Extract a batch of features from the source API."""
         params = {
             "where": "1=1",
-            "outFields": "*",  # Extract all fields as required
-            "outSR": self.config["REQUESTED_CRS"].split(":")[1],  # Use requested CRS
+            "outFields": "*",
+            "outSR": self.config["REQUESTED_CRS"].split(":")[1],
             "returnGeometry": "true",
             "resultOffset": offset,
-            "resultRecordCount": batch_size,
+            "resultRecordCount": size,
             "f": "json",
         }
-
         for attempt in range(self.config["MAX_RETRIES"]):
             try:
                 response = self.session.get(
@@ -338,64 +250,97 @@ class NSWGeospatialETL:
                 )
                 response.raise_for_status()
                 data = response.json()
-
                 if "error" in data:
-                    raise ETLError(f"API Error: {data['error']}")
-
+                    raise ETLError(str(data["error"]))
                 features = data.get("features", [])
-                logger.info("Extracted %s features (offset: %s)", len(features), offset)
+                logger.info("Extracted %s features (offset %s)", len(features), offset)
                 return features
-
             except (requests.RequestException, ValueError, ETLError) as e:
                 if attempt == self.config["MAX_RETRIES"] - 1:
-                    logger.error(
-                        "Failed to extract batch after %s attempts: %s",
-                        self.config["MAX_RETRIES"],
-                        e,
-                    )
+                    logger.error("Batch extraction failed after retries: %s", e)
                     raise
-                logger.warning("Attempt %s failed, retrying: %s", attempt + 1, e)
+                logger.warning("Retry %s for offset %s: %s", attempt + 1, offset, e)
+        return []
 
-    def transform_geometry(self, esri_geometry: Dict[str, Any]) -> Optional[str]:
+    def extract_all_concurrent(self, total: int) -> List[Dict[str, Any]]:
+        """Extract features using concurrency for improved performance."""
+        batch = self.config["EXTRACT_BATCH_SIZE"]
+        offsets = list(range(0, total, batch))
+        collected: List[Dict[str, Any]] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            fut_map = {
+                pool.submit(self.extract_batch, off, batch): off for off in offsets
+            }
+            for fut in concurrent.futures.as_completed(fut_map):
+                off = fut_map[fut]
+                try:
+                    collected.extend(fut.result())
+                except Exception as e:
+                    logger.error("Failed offset %s: %s", off, e)
+        logger.info("Total features extracted: %s", len(collected))
+        return collected
+
+    def extract_features_sequential(self, total_features: int) -> List[Dict[str, Any]]:
+        """Sequential extraction honoring server caps (fallback if concurrency disabled)."""
+        batch_size = self.config["EXTRACT_BATCH_SIZE"]
+        features: List[Dict[str, Any]] = []
+        offset = 0
+        while offset < total_features:
+            batch = self.extract_batch(offset, batch_size)
+            if not batch:
+                logger.info(
+                    "No more features returned before reaching advertised count; stopping early."
+                )
+                break
+            features.extend(batch)
+            returned = len(batch)
+            offset += returned
+            if returned < batch_size:
+                logger.info(
+                    "Server returned fewer than requested (likely last page or cap reached); stopping loop."
+                )
+                break
+        logger.info(
+            "Sequential extraction gathered %s features (expected %s)",
+            len(features),
+            total_features,
+        )
+        return features
+
+    def extract_all_features(self, total_features: int) -> List[Dict[str, Any]]:
+        """Decide extraction strategy based on configuration."""
+        batch_size = self.config["EXTRACT_BATCH_SIZE"]
+        logger.info(
+            "Using batch size %s (concurrency=%s)",
+            batch_size,
+            "ON" if self.config["USE_CONCURRENCY"] else "OFF",
+        )
+        if self.config["USE_CONCURRENCY"]:
+            return self.extract_all_concurrent(total_features)
+        return self.extract_features_sequential(total_features)
+
+    # Transformation
+    def _transform_geometry(self, geom: Dict[str, Any]) -> Optional[str]:
         """Transform ESRI geometry to PostGIS WKT in target CRS."""
         try:
-            if not esri_geometry:
+            if not geom:
                 return None
-
-            # Handle point geometry (most common in this dataset)
-            if "x" in esri_geometry and "y" in esri_geometry:
-                x, y = esri_geometry["x"], esri_geometry["y"]
-
+            if "x" in geom and "y" in geom:
+                x, y = geom["x"], geom["y"]
                 # Transform coordinates from source CRS to target CRS
-                x_transformed, y_transformed = self.transformer.transform(x, y)
-                point = Point(x_transformed, y_transformed)
-                return wkt_dumps(point)
-
-            # Handle other geometry types using shapely
+                xt, yt = self.transformer.transform(x, y)
+                return wkt_dumps(Point(xt, yt))
+            # fallback shapely (rare for this layer is point-only)
             try:
-                geom = shape(esri_geometry)
-                if geom.geom_type == "Point":
-                    x_transformed, y_transformed = self.transformer.transform(
-                        geom.x, geom.y
-                    )
-                    transformed_geom = Point(x_transformed, y_transformed)
-                else:
-                    # For complex geometries, transform all coordinates
-                    coords = list(geom.coords)
-                    transformed_coords = [
-                        self.transformer.transform(x, y) for x, y in coords
-                    ]
-                    transformed_geom = type(geom)(transformed_coords)
-
-                return wkt_dumps(transformed_geom)
-
-            except shapely.errors.GEOSException as shape_error:
-                logger.warning("Shapely geometry processing failed: %s", shape_error)
-                return None
-
+                s = shape(geom)
+                if s.geom_type == "Point":
+                    xt, yt = self.transformer.transform(s.x, s.y)
+                    return wkt_dumps(Point(xt, yt))
+            except shapely.errors.GEOSException as ge:
+                logger.warning("Shapely geometry failure: %s", ge)
         except (ValueError, TypeError) as e:
-            logger.warning("Geometry transformation failed: %s", e)
-            return None
+            logger.warning("Geometry transform error: %s", e)
+        return None
 
     def transform_features_batch(
         self, features: List[Dict[str, Any]], batch_id: int
@@ -418,14 +363,14 @@ class NSWGeospatialETL:
                         original_wkt = None
 
                 # Transform geometry
-                wkt_geometry = self.transform_geometry(geometry)
+                wkt_geometry = self._transform_geometry(geometry)
                 if not wkt_geometry:
                     logger.warning(
                         "Skipping feature %s - invalid geometry", attrs.get("objectid")
                     )
                     continue
 
-                # Prepare all attributes (handle None values appropriately)
+                # Prepare all attributes
                 transformed_row = (
                     # Original attributes
                     attrs.get("objectid"),
@@ -459,7 +404,7 @@ class NSWGeospatialETL:
                     wkt_geometry,  # transformed geometry
                     self.config["SOURCE_URL"],
                     current_timestamp,
-                    self.detected_source_crs,
+                    self.source_crs,
                     self.config["TARGET_CRS"],
                     batch_id,
                 )
@@ -471,115 +416,74 @@ class NSWGeospatialETL:
                 continue
 
         logger.info(
-            "Transformed %s features in batch %s", len(transformed_features), batch_id
+            "Transformed %s features (batch %s)", len(transformed_features), batch_id
         )
         return transformed_features
 
-    def load_features_batch(self, features: List[Tuple]) -> int:
+    # Load
+    def load_features_batch(self, rows: List[Tuple]) -> int:
         """Load a batch of transformed features into the database."""
-        if not features:
+        if not rows:
             return 0
-
-        # Extract SRID from TARGET_CRS (e.g., "EPSG:7844" -> 7844)
-        target_srid = int(self.config["TARGET_CRS"].split(":")[1])
-
-        # Use proper parameterized query - include ALL fields including processing_status
-        insert_sql = """
+        srid = int(self.config["TARGET_CRS"].split(":")[1])
+        sql = """
         INSERT INTO nsw_features (
-            objectid, topoid, createdate, objectmoddate, featuremoddate,
-            classsubtype, featurereliabilitydate, attributereliabilitydate,
-            capturesourcecode, capturemethodcode, planimetricaccuracy,
-            verticalaccuracy, operationalstatus, generalnameoid, generalname,
-            alternativelabel, buildingcomplextype, relevance, startdate,
-            enddate, lastupdate, msoid, centroidid, shapeuuid, changetype,
-            processstate, urbanity, original_geometry_wkt, geometry, source_url, ingestion_timestamp,
-            original_crs, target_crs, extraction_batch_id
+            objectid, topoid, createdate, objectmoddate, featuremoddate, classsubtype,
+            featurereliabilitydate, attributereliabilitydate, capturesourcecode, capturemethodcode,
+            planimetricaccuracy, verticalaccuracy, operationalstatus, generalnameoid, generalname,
+            alternativelabel, buildingcomplextype, relevance, startdate, enddate, lastupdate, msoid,
+            centroidid, shapeuuid, changetype, processstate, urbanity, original_geometry_wkt, geometry,
+            source_url, ingestion_timestamp, original_crs, target_crs, extraction_batch_id
         ) VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            ST_GeomFromText(%s, %s), %s, %s, %s, %s, %s
-        )
-        """
-
+            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromText(%s,%s),%s,%s,%s,%s,%s
+        )"""
+        enhanced = [r[:29] + (srid,) + r[29:] for r in rows]
         try:
-            with psycopg2.connect(**self.db_config) as conn:
-                with conn.cursor() as cur:
-                    # Modify each feature tuple to include target_srid as a parameter
-                    enhanced_features = []
-                    for feature in features:
-                        # feature structure indices (1-based doc):
-                        # 28 = original_geometry_wkt, 29 = geometry_wkt, then metadata
-                        # Need geometry_wkt THEN srid for ST_GeomFromText(geom_wkt, srid)
-                        # So insert srid AFTER geometry_wkt (index 29, 0-based slice 0:29)
-                        enhanced_feature = feature[:29] + (target_srid,) + feature[29:]
-                        enhanced_features.append(enhanced_feature)
-
-                    execute_batch(cur, insert_sql, enhanced_features, page_size=100)
-                    logger.info("Loaded %s features into database", len(features))
-                    return len(features)
-        except (psycopg2.Error, ValueError) as e:
-            logger.error("Failed to load batch: %s", e)
-            if features:
-                logger.error("Feature tuple length: %s", len(features[0]))
-            logger.error("Expected parameters: 34")
+            with psycopg2.connect(**self.db_config) as conn, conn.cursor() as cur:
+                execute_batch(cur, sql, enhanced, page_size=200)
+            logger.info("Loaded %s features into database", len(rows))
+            return len(rows)
+        except psycopg2.Error as e:
+            logger.error("Batch load failed: %s", e)
             raise
+
+    # Validation helpers
+    def validate_counts(self, source_total: int) -> None:
+        """Validate feature counts between source and database."""
+        try:
+            with psycopg2.connect(**self.db_config) as conn, conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM nsw_features;")
+                loaded = cur.fetchone()[0]
+                logger.info(
+                    "Validation - source: %s loaded: %s delta: %s",
+                    source_total,
+                    loaded,
+                    source_total - loaded,
+                )
+        except psycopg2.Error as e:
+            logger.error("Validation failed: %s", e)
+
+    def log_null_geometry_percentage(self) -> None:
+        """Log the percentage of features with NULL geometry."""
+        try:
+            with psycopg2.connect(**self.db_config) as conn, conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM nsw_features;")
+                total = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM nsw_features WHERE geometry IS NULL;")
+                nulls = cur.fetchone()[0]
+                pct = (nulls / total * 100) if total else 0
+                logger.info("NULL geometry rate: %.2f%% (%s/%s)", pct, nulls, total)
+        except psycopg2.Error as e:
+            logger.error("NULL geometry metric failed: %s", e)
 
     def log_validation_results(self, stats: Dict[str, int]) -> None:
         """Persist validation stats to JSON file (and optionally DB if table exists)."""
-        report = {
-            "timestamp": datetime.utcnow().isoformat() + "Z",
-            "source_total": stats.get("source_total"),
-            "loaded": stats.get("loaded"),
-            "failed": stats.get("failed"),
-            "success_rate": round(
-                (stats.get("loaded", 0) / stats.get("source_total", 1)) * 100, 2
-            ),
-        }
         try:
             with open("validation_report.json", "w", encoding="utf-8") as f:
-                json.dump(report, f, indent=2)
+                json.dump(stats, f, indent=2)
             logger.info("validation_report.json written")
         except OSError as e:
             logger.warning("Failed to write validation_report.json: %s", e)
-
-    def extract_features_sequential(self, total_features: int) -> List[Dict[str, Any]]:
-        """Sequential extraction honoring server caps (fallback if concurrency disabled)."""
-        batch_size = self.config["EXTRACT_BATCH_SIZE"]
-        features: List[Dict[str, Any]] = []
-        offset = 0
-        while offset < total_features:
-            batch = self.extract_features_batch(offset, batch_size)
-            if not batch:
-                logger.info(
-                    "No more features returned before reaching advertised count; stopping early."
-                )
-                break
-            features.extend(batch)
-            returned = len(batch)
-            offset += returned
-            if returned < batch_size:
-                logger.info(
-                    "Server returned fewer than requested (likely last page or cap reached); stopping loop."
-                )
-                break
-        logger.info(
-            "Sequential extraction gathered %s features (expected %s)",
-            len(features),
-            total_features,
-        )
-        return features
-
-    def extract_all_features(self, total_features: int) -> List[Dict[str, Any]]:
-        """Decide extraction strategy based on configuration."""
-        batch_size = self.config["EXTRACT_BATCH_SIZE"]
-        logger.info(
-            "Using batch size %s (concurrency=%s)",
-            batch_size,
-            "ON" if self.config["USE_CONCURRENCY"] else "OFF",
-        )
-        if self.config["USE_CONCURRENCY"]:
-            return self.extract_features_concurrently(total_features)
-        return self.extract_features_sequential(total_features)
 
     def run_streaming_etl_pipeline(self) -> Dict[str, int]:
         """Streaming mode: extract -> transform -> load per extraction batch."""
@@ -587,14 +491,14 @@ class NSWGeospatialETL:
         start_time = datetime.now()
         total_loaded = 0
         try:
-            self.create_database_schema()
-            total_features = self.get_total_feature_count()
+            self.create_schema()
+            total_features = self.get_source_count()
             extract_batch_size = self.config.get("EXTRACT_BATCH_SIZE", 1000)
             load_batch_size = self.config.get("LOAD_BATCH_SIZE", extract_batch_size)
             offset = 0
             batch_id = 1
             while offset < total_features:
-                batch = self.extract_features_batch(offset, extract_batch_size)
+                batch = self.extract_batch(offset, extract_batch_size)
                 if not batch:
                     logger.info("No features returned at offset %s; stopping.", offset)
                     break
@@ -634,76 +538,82 @@ class NSWGeospatialETL:
             logger.error("Streaming ETL failed: %s", e)
             raise
 
-    def run_etl_pipeline(self) -> Dict[str, int]:
+    def run(self) -> Dict[str, int]:
         """Run the complete ETL pipeline."""
         if self.config.get("STREAMING_MODE"):
             return self.run_streaming_etl_pipeline()
         logger.info("Starting NSW Features of Interest ETL Pipeline (bulk mode)")
         start_time = datetime.now()
+        # Setup database schema
+        self.create_schema()
 
-        try:
-            # Setup database schema
-            self.create_database_schema()
+        # Get total count for validation
+        source_total = self.get_source_count()
 
-            # Get total count for validation
-            total_features = self.get_total_feature_count()
+        # Extract features
+        features = self.extract_all_features(source_total)
 
-            # Extract features
-            raw_features = self.extract_all_features(total_features)
+        # Determine effective batch size for transform/load loops
+        load_batch = self.config["LOAD_BATCH_SIZE"]
 
-            # Determine effective batch size for transform/load loops
-            load_batch_size = self.config.get(
-                "LOAD_BATCH_SIZE", self.config.get("EXTRACT_BATCH_SIZE", 1000)
+        # Transform and load features
+        loaded_total = 0
+        for batch_id, i in enumerate(range(0, len(features), load_batch), start=1):
+            transformed = self.transform_features_batch(
+                features[i : i + load_batch], batch_id
             )
-            logger.info("Load batch size: %s", load_batch_size)
+            loaded_total += self.load_features_batch(transformed)
 
-            # Transform and load features
-            total_loaded = 0
-            for batch_id, i in enumerate(
-                range(0, len(raw_features), load_batch_size), start=1
-            ):
-                batch_features = raw_features[i : i + load_batch_size]
-                transformed_features = self.transform_features_batch(
-                    batch_features, batch_id
-                )
-                total_loaded += self.load_features_batch(transformed_features)
+        # Log NULL geometry percentage
+        self.log_null_geometry_percentage()
 
-            # Log NULL geometry percentage
-            self.log_null_geometry_percentage()
+        # Validate counts
+        self.validate_counts(source_total)
 
-            # Validate counts
-            self.validate_counts(total_features)
+        # Log completion
+        end_time = datetime.now()
+        duration = (end_time - start_time).total_seconds()
 
-            # Log completion
-            end_time = datetime.now()
-            duration = (end_time - start_time).total_seconds()
+        stats = {
+            "start_time": start_time.isoformat(),
+            "source_total": source_total,
+            "loaded": loaded_total,
+            "failed": source_total - loaded_total,
+            "duration_sec": duration,
+            "success_rate": round((loaded_total / source_total) * 100, 2),
+        }
 
-            stats = {
-                "source_total": total_features,
-                "loaded": total_loaded,
-                "failed": total_features - total_loaded,
-            }
-
-            self.log_validation_results(stats)
-
-            logger.info("ETL Pipeline (bulk) completed in %.2f seconds", duration)
-            logger.info("Total features loaded: %s", total_loaded)
-
-            return stats
-
-        except (ETLError, psycopg2.Error, ValueError, requests.RequestException) as e:
-            logger.error("ETL Pipeline failed: %s", e)
-            raise
+        self.log_validation_results(stats)
+        return stats
 
 
 @click.command()
-@click.option('--target-crs', default=None, help='Override target CRS (e.g., EPSG:7844)')
-@click.option('--requested-crs', default=None, help='Override requested/source CRS (e.g., EPSG:3857)')
-@click.option('--extract-batch-size', default=None, type=int, help='Batch size for API extraction')
-@click.option('--load-batch-size', default=None, type=int, help='Batch size for database inserts')
-@click.option('--stream', is_flag=True, help='Enable streaming mode (extract->transform->load per batch)')
-@click.option('--use-concurrency', is_flag=True, help='Enable concurrent extraction')
-def main(target_crs, requested_crs, extract_batch_size, load_batch_size, stream, use_concurrency):
+@click.option(
+    "--target-crs", default=None, help="Override target CRS (e.g., EPSG:7844)"
+)
+@click.option(
+    "--requested-crs",
+    default=None,
+    help="Override requested/source CRS (e.g., EPSG:3857)",
+)
+@click.option(
+    "--extract-batch-size", default=None, type=int, help="Batch size for API extraction"
+)
+@click.option(
+    "--load-batch-size", default=None, type=int, help="Batch size for database inserts"
+)
+@click.option(
+    "--stream",
+    is_flag=True,
+    help="Enable streaming mode (extract->transform->load per batch)",
+)
+def main(
+    target_crs,
+    requested_crs,
+    extract_batch_size,
+    load_batch_size,
+    stream,
+):
     """Main entry point for the ETL pipeline."""
     cfg = CONFIG.copy()
     if target_crs:
@@ -715,19 +625,17 @@ def main(target_crs, requested_crs, extract_batch_size, load_batch_size, stream,
     if load_batch_size:
         cfg["LOAD_BATCH_SIZE"] = load_batch_size
     if stream:
-        cfg["STREAMING_MODE"] = False
-    if use_concurrency:
-        cfg["USE_CONCURRENCY"] = True
+        cfg["STREAMING_MODE"] = True
     try:
         etl = NSWGeospatialETL(cfg)
-        etl.export_schema_to_file("schema.sql")
-        results = etl.run_etl_pipeline()
+        results = etl.run()
 
         logger.info("=== ETL PIPELINE COMPLETED ===")
         logger.info("ETL results: %s", results)
     except Exception as e:
         logger.error("ETL failed: %s", e)
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
