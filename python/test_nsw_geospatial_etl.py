@@ -52,13 +52,13 @@ class TestNSWGeospatialETL:
         mock_resp.json.return_value = {"count": 12345}
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
-        assert etl.get_total_feature_count() == 12345
+        assert etl.get_source_count() == 12345
 
     @patch("main.requests.Session.get")
     def test_get_count_failure(self, mock_get, etl):
         mock_get.side_effect = requests.RequestException("API Error")
         with pytest.raises(ETLError):
-            etl.get_total_feature_count()
+            etl.get_source_count()
 
     @patch("main.requests.Session.get")
     def test_extract_batch(self, mock_get, etl):
@@ -66,17 +66,17 @@ class TestNSWGeospatialETL:
         mock_resp.json.return_value = {"features": SAMPLE_FEATURES}
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
-        features = etl.extract_features_batch(0, 10)
+        features = etl.extract_batch(0, 10)
         assert len(features) == 2
         assert features[0]["attributes"]["objectid"] == 653
 
     def test_transform_geometry(self, etl):
-        wkt = etl.transform_geometry({"x": 15812247.4433, "y": -4041116.6042})
+        wkt = etl._transform_geometry({"x": 15812247.4433, "y": -4041116.6042})
         assert wkt is not None and wkt.startswith("POINT")
 
     def test_transform_geometry_invalid(self, etl):
-        assert etl.transform_geometry(None) is None
-        assert etl.transform_geometry({}) is None
+        assert etl._transform_geometry(None) is None
+        assert etl._transform_geometry({}) is None
 
     @patch("main.psycopg2.connect")
     def test_create_schema(self, mock_connect, etl):
@@ -88,7 +88,7 @@ class TestNSWGeospatialETL:
         mock_conn.cursor.return_value.__exit__ = Mock(return_value=None)
         mock_connect.return_value = mock_conn
         
-        etl.create_database_schema()
+        etl.create_schema()
         mock_cursor.execute.assert_called_once()
 
     def test_config_validation(self):
