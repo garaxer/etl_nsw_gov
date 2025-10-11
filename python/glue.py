@@ -459,8 +459,6 @@ class NSWGeospatialETL:
 
 
 # Glue configuration helper
-
-
 def get_glue_configuration() -> Dict[str, Any]:
     required = ["JOB_NAME"]
     optional = [
@@ -488,9 +486,6 @@ def get_glue_configuration() -> Dict[str, Any]:
             else:
                 cfg[k] = args[k]
     return cfg, args
-
-
-# Entrypoint
 
 
 def main():  # noqa: D401
