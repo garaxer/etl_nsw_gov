@@ -64,7 +64,7 @@ CONFIG = {
     "DB_PORT": 5432,
     "DB_NAME": "postgres",
     "DB_USER": "postgres",
-    "DB_PASSWORD": os.getenv("DB_PASSWORD", "postgres"),
+    "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
     # Processing configuration
     "EXTRACT_BATCH_SIZE": 1000,  # number of records requested per API call
     "LOAD_BATCH_SIZE": 5000,  # number of transformed rows inserted per DB batch
@@ -725,13 +725,6 @@ def main(target_crs, requested_crs, extract_batch_size, load_batch_size, stream,
 
         logger.info("=== ETL PIPELINE COMPLETED ===")
         logger.info("ETL results: %s", results)
-        logger.info("Source features: %s", results["source_total"])
-        logger.info("Loaded features: %s", results["loaded"])
-        logger.info("Failed features: %s", results["failed"])
-
-        if results["loaded"] > 0:
-            success_rate = (results["loaded"] / results["source_total"]) * 100
-            logger.info("Success rate: %.2f%%", success_rate)
     except Exception as e:
         logger.error("ETL failed: %s", e)
         sys.exit(1)
