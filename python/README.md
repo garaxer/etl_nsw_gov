@@ -18,18 +18,7 @@ Python-based ETL pipeline that extracts geospatial data from NSW ESRI Feature Se
 ## Setup instructions
 
 ### 1. Configure Database
-Create `local_config.py`:
-```python
-LOCAL_CONFIG = {
-    "database": {
-        "host": "localhost",
-        "port": 5432,
-        "database": "nsw_geospatial",
-        "username": "postgres",
-        "password": "your_password"
-    }
-}
-```
+Add DB_PASSWORD and DB_HOST to your environment or update the file manually
 
 ### 2. Run ETL Pipeline
 ```bash
@@ -195,3 +184,29 @@ SELECT MIN(ingestion_timestamp) AS first_ingestion,
        MAX(ingestion_timestamp) AS last_ingestion
 FROM nsw_features;
 ```
+
+### Examples
+
+Here are some examples of how to use the ETL pipeline with the argparse-based CLI:
+
+#### Run in Bulk Mode
+```bash
+uv run main.py --target-crs EPSG:7844 --requested-crs EPSG:3857 --extract-batch-size 1000 --load-batch-size 500
+```
+
+#### Run in Streaming Mode
+```bash
+uv run main.py --stream --extract-batch-size 500 --load-batch-size 250
+```
+
+#### Enable Concurrency
+```bash
+uv run main.py --use-concurrency --extract-batch-size 1000
+```
+
+#### Override CRS
+```bash
+uv run main.py --target-crs EPSG:4326 --requested-crs EPSG:3857
+```
+
+These examples demonstrate the flexibility of the CLI for different use cases.

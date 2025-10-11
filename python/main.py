@@ -2,10 +2,11 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
-#   "psycopg2>=2.9.10",
+#   "psycopg2-binary>=2.9.11",
 #   "pyproj>=3.7.2",
 #   "requests>=2.32.5",
 #   "shapely>=2.1.2",
+#   "click>=8.3.0",
 # ]
 # ///
 """
@@ -25,6 +26,7 @@ Author: Gary Bagnall
 Prerequisites: populate environment variable DB_PASSWORD with the database password.
 
 Usage: uv run main.py
+Or with args: uv run main.py --target-crs EPSG:7844 --requested-crs EPSG:3857 --extract-batch-size 1000 --load-batch-size 1000
 """
 
 import json
@@ -37,7 +39,7 @@ import concurrent.futures
 from urllib3.util.retry import Retry
 from requests.adapters import HTTPAdapter
 import os
-import argparse
+import click
 
 # Geospatial libraries
 from pyproj import Transformer
@@ -62,14 +64,14 @@ CONFIG = {
     "DB_PORT": 5432,
     "DB_NAME": "postgres",
     "DB_USER": "postgres",
-    "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
+    "DB_PASSWORD": os.getenv("DB_PASSWORD", "postgres"),
     # Processing configuration
     "EXTRACT_BATCH_SIZE": 1000,  # number of records requested per API call
     "LOAD_BATCH_SIZE": 5000,  # number of transformed rows inserted per DB batch
     "MAX_RETRIES": 3,
     "CHECKPOINT_INTERVAL": 10,
     "STREAMING_MODE": False,
-    "USE_CONCURRENCY": False,
+    "USE_CONCURRENCY": True,
 }
 
 # Configure logging
@@ -694,76 +696,35 @@ class NSWGeospatialETL:
             raise
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description="NSW Features of Interest ETL")
-    parser.add_argument(
-        "--target-crs",
-        dest="target_crs",
-        default=None,
-        help="Override target CRS e.g. EPSG:7844",
-    )
-    parser.add_argument(
-        "--requested-crs",
-        dest="requested_crs",
-        default=None,
-        help="Override requested/source CRS e.g. EPSG:3857",
-    )
-    parser.add_argument(
-        "--use-concurrency",
-        dest="use_concurrency",
-        action="store_true",
-        help="Enable concurrent extraction",
-    )
-    # Removed legacy --batch-size argument (redundant)
-    parser.add_argument(
-        "--stream",
-        dest="stream",
-        action="store_true",
-        help="Enable streaming mode (extract->transform->load per batch)",
-    )
-    parser.add_argument(
-        "--extract-batch-size",
-        dest="extract_batch_size",
-        type=int,
-        default=None,
-        help="Batch size for API extraction",
-    )
-    parser.add_argument(
-        "--load-batch-size",
-        dest="load_batch_size",
-        type=int,
-        default=None,
-        help="Batch size for DB inserts",
-    )
-    return parser.parse_args()
-
-
-def main():
-    args = parse_args()
-    runtime_config = CONFIG.copy()
-    if args.target_crs:
-        runtime_config["TARGET_CRS"] = args.target_crs
-    if args.requested_crs:
-        runtime_config["REQUESTED_CRS"] = args.requested_crs
-    # Removed legacy args.batch_size handling
-    if args.extract_batch_size:
-        runtime_config["EXTRACT_BATCH_SIZE"] = args.extract_batch_size
-    if args.load_batch_size:
-        runtime_config["LOAD_BATCH_SIZE"] = args.load_batch_size
-    if args.stream:
-        runtime_config["STREAMING_MODE"] = True
-    if args.use_concurrency:
-        runtime_config["USE_CONCURRENCY"] = True
-    # Ensure any stale BATCH_SIZE key is removed
-    runtime_config.pop("BATCH_SIZE", None)
+@click.command()
+@click.option('--target-crs', default=None, help='Override target CRS (e.g., EPSG:7844)')
+@click.option('--requested-crs', default=None, help='Override requested/source CRS (e.g., EPSG:3857)')
+@click.option('--extract-batch-size', default=None, type=int, help='Batch size for API extraction')
+@click.option('--load-batch-size', default=None, type=int, help='Batch size for database inserts')
+@click.option('--stream', is_flag=True, help='Enable streaming mode (extract->transform->load per batch)')
+@click.option('--use-concurrency', is_flag=True, help='Enable concurrent extraction')
+def main(target_crs, requested_crs, extract_batch_size, load_batch_size, stream, use_concurrency):
+    """Main entry point for the ETL pipeline."""
+    cfg = CONFIG.copy()
+    if target_crs:
+        cfg["TARGET_CRS"] = target_crs
+    if requested_crs:
+        cfg["REQUESTED_CRS"] = requested_crs
+    if extract_batch_size:
+        cfg["EXTRACT_BATCH_SIZE"] = extract_batch_size
+    if load_batch_size:
+        cfg["LOAD_BATCH_SIZE"] = load_batch_size
+    if stream:
+        cfg["STREAMING_MODE"] = False
+    if use_concurrency:
+        cfg["USE_CONCURRENCY"] = True
     try:
-        # Initialize and run ETL
-        etl = NSWGeospatialETL(runtime_config)
+        etl = NSWGeospatialETL(cfg)
         etl.export_schema_to_file("schema.sql")
         results = etl.run_etl_pipeline()
 
-        # Log final results
         logger.info("=== ETL PIPELINE COMPLETED ===")
+        logger.info("ETL results: %s", results)
         logger.info("Source features: %s", results["source_total"])
         logger.info("Loaded features: %s", results["loaded"])
         logger.info("Failed features: %s", results["failed"])
@@ -771,11 +732,9 @@ def main():
         if results["loaded"] > 0:
             success_rate = (results["loaded"] / results["source_total"]) * 100
             logger.info("Success rate: %.2f%%", success_rate)
-
-    except (ETLError, psycopg2.Error, ValueError, requests.RequestException) as e:
-        logger.error("ETL job failed: %s", e)
+    except Exception as e:
+        logger.error("ETL failed: %s", e)
         sys.exit(1)
-
 
 if __name__ == "__main__":
     main()
