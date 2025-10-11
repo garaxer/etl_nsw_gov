@@ -13,6 +13,7 @@ try:
     from main import NSWGeospatialETL, ETLError
 except ImportError:
     from main import NSWGeospatialETL  # fallback
+
     ETLError = Exception
 
 TEST_CONFIG = {
@@ -33,9 +34,26 @@ TEST_CONFIG = {
 }
 
 SAMPLE_FEATURES = [
-    {"attributes": {"objectid": 653, "topoid": 500195058, "generalname": "ST MARIA GORETTI CHURCH", "urbanity": "S"}, "geometry": {"x": 15812247.4433, "y": -4041116.6042}},
-    {"attributes": {"objectid": 654, "topoid": 500195059, "generalname": "SYDNEY HARBOUR BRIDGE", "urbanity": "U"}, "geometry": {"x": 15811000.0000, "y": -4040000.0000}},
+    {
+        "attributes": {
+            "objectid": 653,
+            "topoid": 500195058,
+            "generalname": "ST MARIA GORETTI CHURCH",
+            "urbanity": "S",
+        },
+        "geometry": {"x": 15812247.4433, "y": -4041116.6042},
+    },
+    {
+        "attributes": {
+            "objectid": 654,
+            "topoid": 500195059,
+            "generalname": "SYDNEY HARBOUR BRIDGE",
+            "urbanity": "U",
+        },
+        "geometry": {"x": 15811000.0000, "y": -4040000.0000},
+    },
 ]
+
 
 class TestNSWGeospatialETL:
     @pytest.fixture
@@ -87,31 +105,39 @@ class TestNSWGeospatialETL:
         mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
         mock_conn.cursor.return_value.__exit__ = Mock(return_value=None)
         mock_connect.return_value = mock_conn
-        
+
         etl.create_schema()
         mock_cursor.execute.assert_called_once()
 
     def test_config_validation(self):
         required = [
-            "SOURCE_URL", "REQUESTED_CRS", "TARGET_CRS", "DB_HOST",
-            "EXTRACT_BATCH_SIZE", "LOAD_BATCH_SIZE"
+            "SOURCE_URL",
+            "REQUESTED_CRS",
+            "TARGET_CRS",
+            "DB_HOST",
+            "EXTRACT_BATCH_SIZE",
+            "LOAD_BATCH_SIZE",
         ]
         for key in required:
             assert key in TEST_CONFIG
 
     @pytest.mark.skip("Integration test - requires API")
     def test_api_connectivity(self):
-        response = requests.get(f"{TEST_CONFIG['SOURCE_URL']}/query", 
-                              params={"where": "1=1", "returnCountOnly": "true", "f": "json"}, timeout=10)
+        response = requests.get(
+            f"{TEST_CONFIG['SOURCE_URL']}/query",
+            params={"where": "1=1", "returnCountOnly": "true", "f": "json"},
+            timeout=10,
+        )
         assert response.json()["count"] > 0
 
-    @pytest.mark.skip("Integration test - requires DB")  
+    @pytest.mark.skip("Integration test - requires DB")
     def test_db_connectivity(self):
-        conn = psycopg2.connect(**LOCAL_CONFIG["database"])
+        conn = psycopg2.connect(**TEST_CONFIG["database"])
         with conn.cursor() as cur:
             cur.execute("SELECT version();")
             assert "PostgreSQL" in cur.fetchone()[0]
         conn.close()
+
 
 class TestDataValidation:
     def test_sample_data_structure(self):
@@ -122,9 +148,14 @@ class TestDataValidation:
             geom = feature["geometry"]
             assert "x" in geom and "y" in geom
 
+
 if __name__ == "__main__":
-    result = subprocess.run([sys.executable, "-m", "pytest", __file__, "-v", "--tb=short"], 
-                          capture_output=True, text=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", __file__, "-v", "--tb=short"],
+        capture_output=True,
+        text=True,
+    )
     print(result.stdout)
-    if result.stderr: print("STDERR:", result.stderr)
+    if result.stderr:
+        print("STDERR:", result.stderr)
     sys.exit(result.returncode)
