@@ -36,28 +36,21 @@ uv run python -m pytest test_nsw_geospatial_etl.py -v
 ```
 
 # Assumptions
-1. 
-Decided on extract all at once as we can fit the dataset into memory quite easily.
-E (extract all) → T (transform) → L (load)
-However, extracting everything first increases memory use and delays validation. A streaming (chunked) pattern is usually better for large layers.
-I have added a switch to allow for a streaming mode for larger datasets.
+1. Bulk first load used (E → T → L) because dataset fits easily in memory. Streaming mode flag added for larger layers to keep memory bounded and enable earlier validation.
 
-2.
-A query param outSR=7844 was not used to showcase the transformation. The below endpoint and query can be used to validate the original when compared against the transformed results.
+2. A query param outSR=7844 was intentionally not used so the pipeline demonstrates a transformation step. You can validate a specific record with:
 
-https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&f=json&resultRecordCount=1&returnGeometry=true&resultOffset=2&outFields=*&outSR=7844
+   Source sample (outSR=7844):
+   https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&f=json&resultRecordCount=1&returnGeometry=true&resultOffset=2&outFields=*&outSR=7844
 
-SELECT * FROM nsw_features where objectid=653
+   Example DB check:
+   SELECT * FROM nsw_features WHERE objectid = 653;
 
-3.
-Libraries like pyspark could be used or a dataframe for larger transformations
+3. For extremely large future layers a DataFrame / Spark (PySpark) approach or AWS Glue job could be substituted; current scale does not require distributed compute.
 
-4. 
-To host it, I would would add a simple wrapper for aws glue, starting a sparksession.
-https://github.com/garaxer/etl_nsw_gov/blob/main/python/glue.py
+4. To host it in Glue a lightweight wrapper starts a SparkSession (see glue.py).
 
-5. Choices
-
+5. Design Choices. 
 PyProj vs ST_Transform:
 While I found it to be quicker using ST_Transform, using pyproj showcases a transform step and minimizes expensive db math and provides stab reproducibility. On the down side we would have two steps to retry if it fails and the proj version is no longer centralised in the database.
 
@@ -67,6 +60,27 @@ execute_values is faster, would have to retry the whole thing
 
 Geojson vs well-known-text:
 More readable, easier database queries, don't have to do inserts like this ` (feature_object -> 'properties' ->> 'generalname') AS generalname,`
+(see detailed table below).
+
+## Design Choices (Trade‑offs)
+| Aspect | Option A | Option B | Chosen (Current) | When to Prefer Other |
+|--------|----------|----------|------------------|----------------------|
+| CRS Transform | Client (pyproj) | In DB (ST_Transform) | In DB (main branch now uses raw x,y to DB) | Use client if DB CPU constrained or need exact frozen PROJ version outside DB |
+| Geometry Format | WKT | Raw coords + ST_MakePoint | Raw coords | WKT fine for quick scripts or when already producing Shapely objects |
+| Geometry Packaging | Individual fields | GeoJSON / JSONB | Raw coords | GeoJSON if you need JSONB indexing or multi-geometry types |
+| Insert Method | execute_batch | execute_values | execute_values | execute_batch when partial failure isolation needed |
+| Mode | Bulk (all then load) | Streaming (chunked) | Bulk by default | Streaming for memory pressure / early validation |
+
+## Environment Variables
+| Name | Description | Default | Example Override |
+|------|-------------|---------|------------------|
+| SOURCE_URL | ESRI layer base URL | NSW Features layer | custom URL for other layer |
+| REQUESTED_CRS | CRS requested from API | EPSG:3857 | EPSG:4326 |
+| TARGET_CRS | Output CRS in DB | EPSG:7844 | EPSG:4326 |
+| EXTRACT_BATCH_SIZE | Records per API request | 1000 | 5000 |
+| LOAD_BATCH_SIZE | Rows per DB batch insert | 1000 | 20000 |
+| MAX_RETRIES | API retry attempts | 3 | 5 |
+
 
 ## Architecture
 
@@ -100,14 +114,6 @@ CREATE TABLE nsw_features (
 );
 ```
 
-### Processing Settings
-```python
-CONFIG = {
-    "EXTRACT_BATCH_SIZE": 1000,# Records per batch
-    "MAX_RETRIES": 3,          # API retry attempts
-}
-```
-
 ## Testing
 
 ```bash
@@ -127,7 +133,6 @@ uv run python -m pytest -m integration -v
 python/
 ├── main.py                     # Main ETL pipeline
 ├── test_nsw_geospatial_etl.py  # Test suite
-├── local_config.py             # Local development config
 ├── pyproject.toml              # Dependencies
 └── README.md                   # This file
 ```
