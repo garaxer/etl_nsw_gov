@@ -76,7 +76,6 @@ CONFIG: Dict[str, Any] = {
     "EXTRACT_BATCH_SIZE": 2000,  # number of records requested per API call
     "LOAD_BATCH_SIZE": 40000,  # number of transformed rows inserted per DB batch
     "MAX_RETRIES": 3,
-    "CHECKPOINT_INTERVAL": 10,
     "STREAMING_MODE": False,
     "USE_CONCURRENCY": True,
 }

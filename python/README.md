@@ -13,7 +13,7 @@ Python-based ETL pipeline that extracts geospatial data from NSW ESRI Feature Se
 
 - Python 3.13+
 - PostgreSQL with PostGIS extension
-- `uv` package manager (recommended)
+- `uv` package manager (recommended) https://docs.astral.sh/uv/getting-started/installation/
 
 ## Setup instructions
 
@@ -43,18 +43,30 @@ However, extracting everything first increases memory use and delays validation.
 I have added a switch to allow for a streaming mode for larger datasets.
 
 2.
-An outSR for 7844 was not used to showcase the transformation, this query can be used to validate the results when compared against the transformed results
+A query param outSR=7844 was not used to showcase the transformation. The below endpoint and query can be used to validate the original when compared against the transformed results.
 
 https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/FeatureServer/3/query?where=1%3D1&f=json&resultRecordCount=1&returnGeometry=true&resultOffset=2&outFields=*&outSR=7844
 
 SELECT * FROM nsw_features where objectid=653
 
 3.
-Something like pyspark could be used
+Libraries like pyspark could be used or a dataframe for larger transformations
 
 4. 
 To host it, I would would add a simple wrapper for aws glue, starting a sparksession.
 https://github.com/garaxer/etl_nsw_gov/blob/main/python/glue.py
+
+5. Choices
+
+PyProj vs ST_Transform:
+While I found it to be quicker using ST_Transform, using pyproj showcases a transform step and minimizes expensive db math and provides stab reproducibility. On the down side we would have two steps to retry if it fails and the proj version is no longer centralised in the database.
+
+execute_batch vs execute_values:
+execute_batch would be safer, but I assume the datatypes are correct from source, we could implement a 'continue where we left off'.
+execute_values is faster, would have to retry the whole thing
+
+Geojson vs well-known-text:
+More readable, easier database queries, don't have to do inserts like this ` (feature_object -> 'properties' ->> 'generalname') AS generalname,`
 
 ## Architecture
 
@@ -93,7 +105,6 @@ CREATE TABLE nsw_features (
 CONFIG = {
     "EXTRACT_BATCH_SIZE": 1000,# Records per batch
     "MAX_RETRIES": 3,          # API retry attempts
-    "CHECKPOINT_INTERVAL": 10, # Logging frequency
 }
 ```
 

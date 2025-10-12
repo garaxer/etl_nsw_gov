@@ -48,7 +48,7 @@ from shapely.geometry import Point, shape
 from shapely.wkt import dumps as wkt_dumps
 import shapely.errors
 import psycopg2
-from psycopg2.extras import execute_batch
+from psycopg2.extras import execute_values
 
 # Configuration - would normally be imported from external file
 CONFIG: Dict[str, Any] = {
@@ -73,10 +73,9 @@ CONFIG: Dict[str, Any] = {
     "DB_USER": os.getenv("DB_USER", "postgres"),
     "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
     # Processing configuration
-    "EXTRACT_BATCH_SIZE": 1000,  # number of records requested per API call
-    "LOAD_BATCH_SIZE": 5000,  # number of transformed rows inserted per DB batch
+    "EXTRACT_BATCH_SIZE": 2000,
+    "LOAD_BATCH_SIZE": 40000,
     "MAX_RETRIES": 3,
-    "CHECKPOINT_INTERVAL": 10,
     "STREAMING_MODE": False,
     "USE_CONCURRENCY": True,
 }
@@ -154,12 +153,11 @@ class NSWGeospatialETL:
     # Schema
     def create_schema_sql(self) -> str:
         """Generate the SQL for creating the database schema."""
-        target_srid = int(self.config["TARGET_CRS"].split(":")[1])
+        srid = int(self.config["TARGET_CRS"].split(":")[1])
         return f"""
         DROP TABLE IF EXISTS nsw_features CASCADE;
         CREATE TABLE nsw_features (
-            id SERIAL PRIMARY KEY,
-            objectid INTEGER,
+            objectid INTEGER PRIMARY KEY,
             topoid BIGINT,
             createdate BIGINT,
             objectmoddate BIGINT,
@@ -167,37 +165,36 @@ class NSWGeospatialETL:
             classsubtype INTEGER,
             featurereliabilitydate BIGINT,
             attributereliabilitydate BIGINT,
-            capturesourcecode INTEGER,
-            capturemethodcode INTEGER,
-            planimetricaccuracy DOUBLE PRECISION,
-            verticalaccuracy DOUBLE PRECISION,
-            operationalstatus INTEGER,
+            capturesourcecode SMALLINT,
+            capturemethodcode SMALLINT,
+            planimetricaccuracy REAL,
+            verticalaccuracy REAL,
+            operationalstatus SMALLINT,
             generalnameoid INTEGER,
             generalname TEXT,
             alternativelabel TEXT,
-            buildingcomplextype INTEGER,
-            relevance INTEGER,
+            buildingcomplextype SMALLINT,
+            relevance SMALLINT,
             startdate BIGINT,
             enddate BIGINT,
             lastupdate BIGINT,
             msoid INTEGER,
             centroidid INTEGER,
             shapeuuid TEXT,
-            changetype VARCHAR(10),
+            changetype TEXT,
             processstate TEXT,
-            urbanity VARCHAR(10),
+            urbanity TEXT,
             original_geometry_wkt TEXT,
-            geometry GEOMETRY(POINT, {target_srid}),
-            source_url TEXT,
-            ingestion_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             original_crs TEXT,
             target_crs TEXT,
-            extraction_batch_id INTEGER
+            source_url TEXT,
+            ingestion_timestamp TIMESTAMPTZ DEFAULT NOW(),
+            extraction_batch_id INTEGER,
+            geometry GEOMETRY(POINT, {srid})
         );
-        CREATE INDEX idx_nsw_features_objectid ON nsw_features (objectid);
-        CREATE INDEX idx_nsw_features_geometry ON nsw_features USING GIST (geometry);
-        CREATE INDEX idx_nsw_features_generalname ON nsw_features (generalname);
-        CREATE INDEX idx_nsw_features_ingestion ON nsw_features (ingestion_timestamp);
+        CREATE INDEX idx_nsw_features_geom ON nsw_features USING GIST(geometry);
+        CREATE INDEX idx_nsw_features_generalname ON nsw_features(generalname);
+        CREATE INDEX idx_nsw_features_ingest ON nsw_features(ingestion_timestamp);
         """
 
     def create_schema(self) -> None:
@@ -330,14 +327,6 @@ class NSWGeospatialETL:
                 # Transform coordinates from source CRS to target CRS
                 xt, yt = self.transformer.transform(x, y)
                 return wkt_dumps(Point(xt, yt))
-            # fallback shapely (rare for this layer is point-only)
-            try:
-                s = shape(geom)
-                if s.geom_type == "Point":
-                    xt, yt = self.transformer.transform(s.x, s.y)
-                    return wkt_dumps(Point(xt, yt))
-            except shapely.errors.GEOSException as ge:
-                logger.warning("Shapely geometry failure: %s", ge)
         except (ValueError, TypeError) as e:
             logger.warning("Geometry transform error: %s", e)
         return None
@@ -347,19 +336,19 @@ class NSWGeospatialETL:
     ) -> List[Tuple]:
         """Transform a batch of features to database format."""
         transformed_features = []
-        current_timestamp = datetime.now()
+        now = datetime.now()
 
         for feature in features:
             try:
-                attrs = feature.get("attributes", {})
-                geometry = feature.get("geometry")
+                attrs = feature.get("attributes", {}) or {}
+                geometry = feature.get("geometry") or {}
 
                 # Capture original geometry WKT (point assumption) BEFORE transform
                 original_wkt = None
                 if geometry and "x" in geometry and "y" in geometry:
                     try:
                         original_wkt = wkt_dumps(Point(geometry["x"], geometry["y"]))
-                    except (ValueError, TypeError):  # narrowed exception scope
+                    except (ValueError, TypeError):
                         original_wkt = None
 
                 # Transform geometry
@@ -400,13 +389,13 @@ class NSWGeospatialETL:
                     attrs.get("changetype"),
                     attrs.get("processstate"),
                     attrs.get("urbanity"),
-                    original_wkt,  # new field
-                    wkt_geometry,  # transformed geometry
-                    self.config["SOURCE_URL"],
-                    current_timestamp,
+                    original_wkt,
                     self.source_crs,
                     self.config["TARGET_CRS"],
+                    self.config["SOURCE_URL"],
+                    now,
                     batch_id,
+                    wkt_geometry,  # transformed geometry
                 )
 
                 transformed_features.append(transformed_row)
@@ -422,29 +411,34 @@ class NSWGeospatialETL:
 
     # Load
     def load_features_batch(self, rows: List[Tuple]) -> int:
-        """Load a batch of transformed features into the database."""
+        """Bulk insert rows using VALUES list (no per-row JSON parsing)."""
         if not rows:
             return 0
-        srid = int(self.config["TARGET_CRS"].split(":")[1])
+        target_srid = int(self.config["TARGET_CRS"].split(":")[1])
+        template = (
+            "("
+            + ",".join(["%s"] * 33)
+            + f",ST_GeomFromText(%s,{target_srid}))"
+        )
         sql = """
         INSERT INTO nsw_features (
             objectid, topoid, createdate, objectmoddate, featuremoddate, classsubtype,
             featurereliabilitydate, attributereliabilitydate, capturesourcecode, capturemethodcode,
             planimetricaccuracy, verticalaccuracy, operationalstatus, generalnameoid, generalname,
             alternativelabel, buildingcomplextype, relevance, startdate, enddate, lastupdate, msoid,
-            centroidid, shapeuuid, changetype, processstate, urbanity, original_geometry_wkt, geometry,
-            source_url, ingestion_timestamp, original_crs, target_crs, extraction_batch_id
-        ) VALUES (
-            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromText(%s,%s),%s,%s,%s,%s,%s
-        )"""
-        enhanced = [r[:29] + (srid,) + r[29:] for r in rows]
+            centroidid, shapeuuid, changetype, processstate, urbanity,
+            original_geometry_wkt, original_crs, target_crs, source_url, ingestion_timestamp, extraction_batch_id,
+            geometry
+        ) VALUES %s
+        """
+        # Each row already ordered; supply as-is to execute_values
         try:
             with psycopg2.connect(**self.db_config) as conn, conn.cursor() as cur:
-                execute_batch(cur, sql, enhanced, page_size=200)
-            logger.info("Loaded %s features into database", len(rows))
+                execute_values(cur, sql, rows, template=template, page_size=500)
+            logger.info("Inserted %s features", len(rows))
             return len(rows)
         except psycopg2.Error as e:
-            logger.error("Batch load failed: %s", e)
+            logger.error("Bulk insert failed: %s", e)
             raise
 
     # Validation helpers

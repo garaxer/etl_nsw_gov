@@ -1,44 +1,40 @@
-
-        DROP TABLE IF EXISTS nsw_features CASCADE;
-        CREATE TABLE nsw_features (
-            id SERIAL PRIMARY KEY,
-            objectid INTEGER,
-            topoid BIGINT,
-            createdate BIGINT,
-            objectmoddate BIGINT,
-            featuremoddate BIGINT,
-            classsubtype INTEGER,
-            featurereliabilitydate BIGINT,
-            attributereliabilitydate BIGINT,
-            capturesourcecode INTEGER,
-            capturemethodcode INTEGER,
-            planimetricaccuracy DOUBLE PRECISION,
-            verticalaccuracy DOUBLE PRECISION,
-            operationalstatus INTEGER,
-            generalnameoid INTEGER,
-            generalname TEXT,
-            alternativelabel TEXT,
-            buildingcomplextype INTEGER,
-            relevance INTEGER,
-            startdate BIGINT,
-            enddate BIGINT,
-            lastupdate BIGINT,
-            msoid INTEGER,
-            centroidid INTEGER,
-            shapeuuid TEXT,
-            changetype VARCHAR(10),
-            processstate TEXT,
-            urbanity VARCHAR(10),
-            original_geometry_wkt TEXT,
-            geometry GEOMETRY(POINT, 7844),
-            source_url TEXT,
-            ingestion_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-            original_crs TEXT,
-            target_crs TEXT,
-            extraction_batch_id INTEGER
-        );
-        CREATE INDEX idx_nsw_features_objectid ON nsw_features (objectid);
-        CREATE INDEX idx_nsw_features_geometry ON nsw_features USING GIST (geometry);
-        CREATE INDEX idx_nsw_features_generalname ON nsw_features (generalname);
-        CREATE INDEX idx_nsw_features_ingestion ON nsw_features (ingestion_timestamp);
-        
+DROP TABLE IF EXISTS nsw_features CASCADE;
+CREATE TABLE nsw_features (
+    objectid INTEGER PRIMARY KEY,
+    topoid BIGINT,
+    createdate BIGINT,
+    objectmoddate BIGINT,
+    featuremoddate BIGINT,
+    classsubtype INTEGER,
+    featurereliabilitydate BIGINT,
+    attributereliabilitydate BIGINT,
+    capturesourcecode SMALLINT,
+    capturemethodcode SMALLINT,
+    planimetricaccuracy REAL,
+    verticalaccuracy REAL,
+    operationalstatus SMALLINT,
+    generalnameoid INTEGER,
+    generalname TEXT,
+    alternativelabel TEXT,
+    buildingcomplextype SMALLINT,
+    relevance SMALLINT,
+    startdate BIGINT,
+    enddate BIGINT,
+    lastupdate BIGINT,
+    msoid INTEGER,
+    centroidid INTEGER,
+    shapeuuid TEXT,
+    changetype TEXT,
+    processstate TEXT,
+    urbanity TEXT,
+    original_geometry_wkt TEXT,
+    original_crs TEXT,
+    target_crs TEXT,
+    source_url TEXT,
+    ingestion_timestamp TIMESTAMPTZ DEFAULT NOW(),
+    extraction_batch_id INTEGER,
+    geometry GEOMETRY(POINT, 7844)
+);
+CREATE INDEX idx_nsw_features_geom ON nsw_features USING GIST(geometry);
+CREATE INDEX idx_nsw_features_generalname ON nsw_features(generalname);
+CREATE INDEX idx_nsw_features_ingest ON nsw_features(ingestion_timestamp);
