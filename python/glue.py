@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import sys, os, logging, json
 from datetime import datetime
+import asyncio
 from typing import Any, Dict, List, Tuple
-import concurrent.futures
 import requests
 from urllib3.util.retry import Retry
 from requests.adapters import HTTPAdapter
@@ -17,6 +17,7 @@ from requests.adapters import HTTPAdapter
 import psycopg2
 from psycopg2.extras import execute_values
 from pyproj import Transformer
+import aiohttp
 
 # Detect Glue environment
 IS_GLUE_ENV = "awsglue" in sys.modules or any("glue" in arg.lower() for arg in sys.argv)
@@ -38,15 +39,13 @@ CONFIG: Dict[str, Any] = {
     ),
     "REQUESTED_CRS": os.getenv("REQUESTED_CRS", "EPSG:3857"),
     "TARGET_CRS": os.getenv("TARGET_CRS", "EPSG:7844"),
-    "DB_HOST": os.getenv(
-        "DB_HOST", "localhost"
-    ),
+    "DB_HOST": os.getenv("DB_HOST", "localhost"),
     "DB_PORT": int(os.getenv("DB_PORT", "5432")),
     "DB_NAME": os.getenv("DB_NAME", "postgres"),
     "DB_USER": os.getenv("DB_USER", "postgres"),
     "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
-    "EXTRACT_BATCH_SIZE": int(os.getenv("EXTRACT_BATCH_SIZE", "1000")),
-    "LOAD_BATCH_SIZE": int(os.getenv("LOAD_BATCH_SIZE", "20000")),
+    "EXTRACT_BATCH_SIZE": int(os.getenv("EXTRACT_BATCH_SIZE", "2000")),
+    "LOAD_BATCH_SIZE": int(os.getenv("LOAD_BATCH_SIZE", "40000")),
     "MAX_RETRIES": int(os.getenv("MAX_RETRIES", "3")),
 }
 
@@ -150,6 +149,7 @@ class NSWGeospatialETL:
             changetype TEXT,
             processstate TEXT,
             urbanity TEXT,
+            original_geometry_wkt TEXT,
             original_crs TEXT,
             target_crs TEXT,
             source_url TEXT,
@@ -224,39 +224,56 @@ class NSWGeospatialETL:
                 logger.warning("Retry %s for offset %s: %s", attempt + 1, offset, e)
         return []
 
-    def extract_all_concurrent(self, total: int) -> List[Dict[str, Any]]:
-        """Extract features using concurrency for improved performance."""
-        batch = self.config["EXTRACT_BATCH_SIZE"]
-        offsets = list(range(0, total, batch))
+    async def _fetch_batch(
+        self, session: aiohttp.ClientSession, offset: int, size: int
+    ) -> List[Dict[str, Any]]:
+        """Fetch a batch of features asynchronously using aiohttp."""
+        params = {
+            "where": "1=1",
+            "outFields": "*",
+            "outSR": self.config["REQUESTED_CRS"].split(":")[1],
+            "returnGeometry": "true",
+            "resultOffset": offset,
+            "resultRecordCount": size,
+            "f": "json",
+        }
+        url = f"{self.config['SOURCE_URL']}/query"
+        try:
+            async with session.get(url, params=params, timeout=60) as response:
+                response.raise_for_status()
+                data = await response.json()
+                if "error" in data:
+                    raise ETLError(str(data["error"]))
+                features = data.get("features", [])
+                logger.info("Extracted %s features (offset %s)", len(features), offset)
+                return features
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            logger.error("Failed to fetch batch at offset %s: %s", offset, e)
+            return []
+
+    async def _fetch_all_batches(self, total: int) -> List[Dict[str, Any]]:
+        """Fetch all batches asynchronously."""
+        batch_size = self.config["EXTRACT_BATCH_SIZE"]
+        offsets = list(range(0, total, batch_size))
         collected: List[Dict[str, Any]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            fut_map = {
-                pool.submit(self.extract_batch, off, batch): off for off in offsets
-            }
-            for fut in concurrent.futures.as_completed(fut_map):
-                off = fut_map[fut]
-                try:
-                    collected.extend(fut.result())
-                except Exception as e:
-                    logger.error("Failed offset %s: %s", off, e)
-        logger.info("Total features extracted: %s", len(collected))
+        async with aiohttp.ClientSession() as session:
+            tasks = [
+                self._fetch_batch(session, offset, batch_size) for offset in offsets
+            ]
+            for future in asyncio.as_completed(tasks):
+                collected.extend(await future)
         return collected
+
+    def extract_all_concurrent(self, total: int) -> List[Dict[str, Any]]:
+        """Extract features using asynchronous requests for improved performance."""
+        logger.info("Starting asynchronous extraction of %s features", total)
+        return asyncio.run(self._fetch_all_batches(total))
 
     # Transformation
     def transform_features_batch(
         self, features: List[Dict[str, Any]], batch_id: int
     ) -> List[Tuple]:
-        """Transform raw feature dicts into flat tuples for bulk VALUES insert.
-        Returns list of tuples ending with (x, y) used to build geometry in DB.
-        Order (32 fields before geometry):
-        objectid, topoid, createdate, objectmoddate, featuremoddate, classsubtype,
-        featurereliabilitydate, attributereliabilitydate, capturesourcecode, capturemethodcode,
-        planimetricaccuracy, verticalaccuracy, operationalstatus, generalnameoid, generalname,
-        alternativelabel, buildingcomplextype, relevance, startdate, enddate, lastupdate, msoid,
-        centroidid, shapeuuid, changetype, processstate, urbanity,
-        original_crs, target_crs, source_url, ingestion_timestamp, extraction_batch_id,
-        x, y
-        """
+        """Transform raw feature dicts into flat tuples for bulk VALUES insert."""
         rows: List[Tuple] = []
         now = datetime.now()
         for f in features:
@@ -265,6 +282,9 @@ class NSWGeospatialETL:
             if "x" not in geom or "y" not in geom:
                 continue
             try:
+                x = geom.get("x")
+                y = geom.get("y")
+                original_wkt = f"POINT({x} {y})"
                 row = (
                     attrs.get("objectid"),
                     attrs.get("topoid"),
@@ -293,17 +313,22 @@ class NSWGeospatialETL:
                     attrs.get("changetype"),
                     attrs.get("processstate"),
                     attrs.get("urbanity"),
+                    original_wkt,
                     self.source_crs,
                     self.config["TARGET_CRS"],
                     self.config["SOURCE_URL"],
                     now,
                     batch_id,
-                    geom.get("x"),
-                    geom.get("y"),
+                    x,
+                    y,
                 )
                 rows.append(row)
             except Exception as e:  # pragma: no cover - defensive
-                logger.warning("Failed to transform feature objectid=%s error=%s", attrs.get("objectid"), e)
+                logger.warning(
+                    "Failed to transform feature objectid=%s error=%s",
+                    attrs.get("objectid"),
+                    e,
+                )
         logger.info("Transformed %s features (batch %s)", len(rows), batch_id)
         return rows
 
@@ -314,9 +339,11 @@ class NSWGeospatialETL:
             return 0
         source_srid = int(self.source_crs.split(":")[1])
         target_srid = int(self.config["TARGET_CRS"].split(":")[1])
-        # Template uses 32 value placeholders + x,y at end for ST_MakePoint
+        # Template uses 33 value placeholders + x,y at end for ST_MakePoint
         template = (
-            "(" + ",".join(["%s"] * 32) + f",ST_Transform(ST_SetSRID(ST_MakePoint(%s,%s), {source_srid}), {target_srid}))"
+            "("
+            + ",".join(["%s"] * 33)
+            + f",ST_Transform(ST_SetSRID(ST_MakePoint(%s,%s), {source_srid}), {target_srid}))"
         )
         sql = """
         INSERT INTO nsw_geofeatures (
@@ -325,7 +352,7 @@ class NSWGeospatialETL:
             planimetricaccuracy, verticalaccuracy, operationalstatus, generalnameoid, generalname,
             alternativelabel, buildingcomplextype, relevance, startdate, enddate, lastupdate, msoid,
             centroidid, shapeuuid, changetype, processstate, urbanity,
-            original_crs, target_crs, source_url, ingestion_timestamp, extraction_batch_id,
+            original_geometry_wkt, original_crs, target_crs, source_url, ingestion_timestamp, extraction_batch_id,
             geometry
         ) VALUES %s
         """
@@ -415,6 +442,7 @@ class NSWGeospatialETL:
         duration = (end_time - start_time).total_seconds()
 
         stats = {
+            "timestamp": end_time.isoformat(),
             "source_total": source_total,
             "loaded": loaded_total,
             "failed": source_total - loaded_total,
