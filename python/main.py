@@ -30,23 +30,22 @@ Usage: uv run main.py
 Or with args: uv run main.py --target-crs EPSG:7844 --requested-crs EPSG:3857 --extract-batch-size 1000 --load-batch-size 1000
 """
 
+import os
 import json
 import logging
 import sys
+import concurrent.futures
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 import requests
-import concurrent.futures
 from urllib3.util.retry import Retry
 from requests.adapters import HTTPAdapter
-import os
 import click
 
 # Geospatial libraries
 from pyproj import Transformer
-from shapely.geometry import Point, shape
+from shapely.geometry import Point
 from shapely.wkt import dumps as wkt_dumps
-import shapely.errors
 import psycopg2
 from psycopg2.extras import execute_values
 
