@@ -21,7 +21,6 @@ The pipeline can be configured using command-line arguments or environment varia
 - `--stream`: Enable streaming mode.
 - `--extract-batch-size`: Set the batch size for API extraction.
 - `--load-batch-size`: Set the batch size for database inserts.
-- `--use-concurrency`: Enable concurrent extraction.
 
 ## Validation
 Validation ensures data integrity and includes:
@@ -75,3 +74,73 @@ Validation ensures data integrity and includes:
 
 ## Conclusion
 This ETL pipeline is a robust solution for integrating authoritative geospatial datasets into internal systems. It ensures data integrity, supports flexible configurations, and provides comprehensive validation capabilities.
+
+
+## WKT VS GEOJSON
+
+Now, let me explain an important technical decision we made regarding data formats.
+
+The choice between WKT and GeoJSON significantly impacts performance and workflow:
+
+| Feature | WKT (Well-Known Text) | GeoJSON (JSON String) |
+| :--- | :--- | :--- |
+| **Input Format** | Simple text string like `POINT(X Y)` | Structured JSON object with `"type"`, `"coordinates"` |
+| **Required Function** | `ST_GeomFromText()` | `ST_GeomFromGeoJSON()` |
+| **Attribute Handling** | Simple separate values | Direct JSON extraction with operators |
+| **Complexity** | Geometry handled outside SQL | Everything handled inside SQL |
+| **Bulk Loading** | Requires individual INSERT loops | Excellent with `jsonb_array_elements()` |
+| **Standards** | OGC Standard | OGC Standard + JSON-native |
+
+Here's how GeoJSON enables powerful bulk operations:
+
+```sql
+INSERT INTO nsw_features (generalname, geom)
+SELECT
+    -- 1. Extract the 'generalname' attribute from the 'properties' object
+    (feature_object -> 'properties' ->> 'generalname') AS generalname,
+
+    -- 2. Process the geometry: Transform, set SRID, and convert GeoJSON
+    ST_Transform(
+        ST_SetSRID(
+            ST_GeomFromGeoJSON(feature_object ->> 'geometry'),
+            3857 -- SOURCE SRID (e.g., from your ArcGIS data)
+        ),
+        4326 -- TARGET SRID (e.g., standard WGS 84)
+    ) AS geom
+
+FROM
+    -- Define the source data as a JSON variable (or use a parameter/bind variable in a script)
+    (SELECT '
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [15812247.4433, -4041116.6042]}, "properties": {"generalname": "ST MARIA GORETTI CHURCH"}},
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [15812104.6178, -4041641.6772]}, "properties": {"generalname": "DARETON POST OFFICE"}}
+      ]
+    }'::jsonb AS collection) AS input,
+    
+    -- 3. UNNEST the 'features' array into individual rows
+    jsonb_array_elements(input.collection -> 'features') AS feature_object;
+```
+
+## Why GeoJSON and PostGIS Transformations?
+
+- **Efficiency**: GeoJSON allows us to handle bulk operations directly in SQL, minimizing client-side processing.
+- **Flexibility**: PostGIS functions like `ST_Transform` and `ST_GeomFromGeoJSON` handle reprojection and geometry creation efficiently.
+- **Scalability**: JSONB and PostGIS enable us to process large datasets with minimal overhead.
+
+Thank you for your time. I'm happy to answer any questions!
+
+OR
+
+I used WKT + client-side pyproj transform mainly because:
+
+Simplicity: Shapely gives you WKT directly; PostGIS accepts ST_GeomFromText easily.
+Deterministic: You control the PROJ version (pyproj) instead of relying on DB’s installed PROJ.
+Offloads CPU: Transformation work happens in the app, not on the database.
+However, WKT has downsides:
+
+Larger payload (verbose text) vs sending raw coordinates or WKB.
+PostGIS still must parse text (extra CPU).
+You lose the chance to push transformation into a single, highly optimized C-level ST_Transform call inside the database.
+You’re transforming then re-wrapping in ST_GeomFromText anyway.
