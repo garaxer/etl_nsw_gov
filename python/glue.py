@@ -194,36 +194,6 @@ class NSWGeospatialETL:
         except (requests.RequestException, ValueError) as e:
             raise ETLError("Failed to retrieve source count") from e
 
-    def extract_batch(self, offset: int, size: int) -> List[Dict[str, Any]]:
-        """Extract a batch of features from the source API."""
-        params = {
-            "where": "1=1",
-            "outFields": "*",
-            "outSR": self.config["REQUESTED_CRS"].split(":")[1],
-            "returnGeometry": "true",
-            "resultOffset": offset,
-            "resultRecordCount": size,
-            "f": "json",
-        }
-        for attempt in range(self.config["MAX_RETRIES"]):
-            try:
-                response = self.session.get(
-                    f"{self.config['SOURCE_URL']}/query", params=params, timeout=60
-                )
-                response.raise_for_status()
-                data = response.json()
-                if "error" in data:
-                    raise ETLError(str(data["error"]))
-                features = data.get("features", [])
-                logger.info("Extracted %s features (offset %s)", len(features), offset)
-                return features
-            except (requests.RequestException, ValueError, ETLError) as e:
-                if attempt == self.config["MAX_RETRIES"] - 1:
-                    logger.error("Batch extraction failed after retries: %s", e)
-                    raise
-                logger.warning("Retry %s for offset %s: %s", attempt + 1, offset, e)
-        return []
-
     async def _fetch_batch(
         self, session: aiohttp.ClientSession, offset: int, size: int
     ) -> List[Dict[str, Any]]:
