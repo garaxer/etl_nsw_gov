@@ -65,12 +65,12 @@ CONFIG: Dict[str, Any] = {
     # Database configuration
     "DB_HOST": os.getenv(
         "DB_HOST",
-        "localhost",
+        "database-1.cluster-cdny26m3qujo.ap-southeast-2.rds.amazonaws.com",
     ),
     "DB_PORT": int(os.getenv("DB_PORT", "5432")),
     "DB_NAME": os.getenv("DB_NAME", "postgres"),
     "DB_USER": os.getenv("DB_USER", "postgres"),
-    "DB_PASSWORD": os.getenv("DB_PASSWORD", "password"),
+    "DB_PASSWORD": os.getenv("DB_PASSWORD", "etl_nsw_gov"),
     # Processing configuration
     "EXTRACT_BATCH_SIZE": 2000,
     "LOAD_BATCH_SIZE": 40000,
@@ -631,4 +631,4 @@ def main(
 
 
 if __name__ == "__main__":
-    main()
+    main()  # pylint: disable=no-value-for-parameter

@@ -1,8 +1,8 @@
 {
-  "timestamp": "2025-10-12T22:52:58.748646",
-  "source_total": 76620,
-  "loaded": 76620,
+  "start_time": "2025-10-14T13:13:37.866099",
+  "source_total": 76621,
+  "loaded": 76621,
   "failed": 0,
-  "duration_sec": 37.634582,
+  "duration_sec": 46.103027,
   "success_rate": 100.0
 }
